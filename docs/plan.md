@@ -163,3 +163,49 @@
 - **Cloud-provider verification boundary:** Vercel (`VERCEL=1`, `x-vercel-forwarded-for`) and Render reverse-proxy behavior were grounded against official provider documentation and verified locally via unit/E2E proxy simulations, **not** against live deployed Vercel/Render services in Session 2.2; actual `TRUST_PROXY_HOPS` / `TRUST_PROXY_CIDRS` must match the target deployment topology.
 - **No automated Chromium DOM runner:** Interactive frontend form rendering was verified through TypeScript/ESLint/`next build` and live HTTP/SSR requests rather than Playwright/Puppeteer.
 - **Final Status:** Complete (`PASS` locally; ready for Session 3 technician scheduling engine).
+
+---
+
+## 7. Session 3: Technician Assignment & Scheduling Engine
+
+### Estimated vs. Actual Time
+- **Session 3 estimated time:** ~3 hours
+- **Session 3 actual time spent:** _To be filled in by author_
+
+### Features Implemented
+- **Shared Scheduling & Locking Engine (`apps/api/src/scheduling/scheduling.service.ts`, `scheduling.module.ts`):**
+  - Implemented the 10-step `prisma.$transaction` (`READ COMMITTED`, `10_000 ms` timeout) protocol locking target `jobs` rows first and affected `users` rows second, each in ascending lexicographical UUID order (`ORDER BY "id" ASC FOR UPDATE`).
+  - Implemented half-open `[start, end)` UTC overlap validation (`existingStart < candidateEnd AND existingEnd > candidateStart`) excluding `archived_at IS NOT NULL`, `status = 'COMPLETED'`, and the target job itself, using explicit UTC ISO `::timestamptz` casts.
+  - Built structured `409 Conflict` payloads (`code: 'SCHEDULING_CONFLICT'`, `message`, `conflict`, `conflicts`) identifying technician name, conflicting job ID, customer name, scheduled window in `APP_TIMEZONE`, and duration.
+- **Technician Assignment & Roster APIs (`apps/api/src/assignments/*`, `apps/api/src/users/technicians.controller.ts`, `apps/api/src/jobs/*`):**
+  - `POST /jobs/:jobId/assignments` (`DISPATCHER` only; `201 Created`): validates job state, technician existence (`404`), `role === TECHNICIAN` (`400`), `isActive === true` (`409`), duplicate active assignment (`409`), and schedule overlap (`409`); transitions `UNASSIGNED -> ASSIGNED` on first assignment without bumping `scheduleVersion`; writes `TECHNICIAN_ASSIGNED` event.
+  - `DELETE /jobs/:jobId/assignments/:assignmentId` (`DISPATCHER` only; `200 OK`): soft-unassigns (`unassignedById`, `unassignedAt` from PostgreSQL `clock_timestamp()` clamped `>= assignedAt`), reverts `ASSIGNED -> UNASSIGNED` on last-technician removal, rejects last-technician removal on `EN_ROUTE`/`ON_SITE` (`409`) per Decision 14, and writes `TECHNICIAN_UNASSIGNED` event.
+  - `PATCH /jobs/:jobId/assignments/:assignmentId` (`DISPATCHER` only; `200 OK`): atomically soft-unassigns old assignment and inserts new active assignment in one transaction, preserving job status and writing both `TECHNICIAN_UNASSIGNED` and `TECHNICIAN_ASSIGNED` events.
+  - `GET /technicians` (`DISPATCHER` only): returns active `TECHNICIAN` users ordered by `(name ASC, id ASC)` without sensitive fields.
+  - `GET /jobs/my` (`TECHNICIAN` only): returns paginated active, non-archived jobs assigned to the authenticated technician while keeping Session 2 `GET /jobs` scoping intact.
+  - Extended `AssignedTechnicianSummary` in `JobResponseDto` (`job-response.mapper.ts`) with `assignmentId`.
+- **Schedule-Update & Restore Integration (`apps/api/src/jobs/jobs.service.ts`):**
+  - Integrated technician `FOR UPDATE` locking and overlap checks into `JobsService.update()` whenever `scheduledStartAt` or `estimatedDurationMinutes` changes on an assigned job (skipping technician locks on descriptive-only or unassigned edits) and into `JobsService.restore()` when restoring non-completed assigned jobs.
+- **Next.js BFF & UI (`apps/web/src/`):**
+  - Added explicit BFF routes: `/api/technicians` (`GET`), `/api/my-jobs` (`GET`), `/api/jobs/[id]/assignments` (`POST`), `/api/jobs/[id]/assignments/[assignmentId]` (`PATCH`, `DELETE`), updating `forwardJsonToBackend` to support `DELETE`.
+  - Built `AssignmentModal` (searchable active technician selector, active chips, inline confirmation for remove/atomic replace, no-reload state sync), `ConflictAlert` (structured `409` conflict details + conflicting job link + refresh trigger, reused in `JobForm`), `JobDetailClient`, `MyJobsClient` (`/my-jobs`), `/technicians`, and role-aware `AppShell` / `/dashboard` navigation.
+
+### Tests Executed
+- **Unit & Integration/Concurrency Test Suite (`pnpm test` — 9 suites, 71 tests passing against isolated `field_service_dispatch_test` DB with least-privilege `dispatch_test` role):**
+  - `scheduling.service.spec.ts` (3 tests): UUID normalization/sorting, half-open overlap boundaries, structured `409` conflict formatting.
+  - `assignments-scheduling.e2e-spec.ts` (15 tests across two independent NestJS app instances): active technicians endpoint, `/jobs/my` scoping, assignment APIs & rollbacks, unassignment & Decision 14 policy & rollback, atomic reassignment & rollback, full overlap boundary matrix + `JobsService.update()` + `restore()` checks, and genuine `Promise.all()` multi-instance concurrency tests A–G.
+  - All 7 Session 1–2.2 test suites (`env.config.spec.ts`, `all-exceptions.filter.spec.ts`, `test-db-safety.spec.ts`, `web-bff-security.spec.ts`, `seed-safety.e2e-spec.ts`, `auth-rbac-jobs.e2e-spec.ts`, `session2-hardening.e2e-spec.ts`) continued passing (53 tests).
+- **Tooling, Builds & Live Runtime Checks:**
+  - `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, and `pnpm build` (`nest build` + `next build`) all passed.
+  - Live `next start` + `apps/api/dist/main.js` HTTP verification (`verify-live-bff.mjs` + SSR HTML checks against `field_service_dispatch_test`) verified BFF CSRF rejection (`403`), `HttpOnly` cookie auth, `/api/technicians`, `/api/jobs/[id]/assignments` (`201`/`409`/`PATCH`/`DELETE`), `/api/my-jobs`, technician `403`/`404` isolation, and SSR `/technicians`, `/my-jobs`, `/jobs/[id]`, `/dashboard`.
+  - Interactive Chrome DevTools browser run was attempted via the `browser` subagent but blocked by the host environment lacking an active Chrome remote debugging `DevToolsActivePort`.
+
+### Unexpected Problems
+- Spreading Prisma's interactive transaction client `tx` (`{ ...tx }`) in Jest rollback spies stripped non-enumerable Proxy traps such as `$queryRaw`, throwing `tx.$queryRaw is not a function`; fixed by wrapping `tx` in `new Proxy(...)`.
+- Keeping Session 2's technician `GET /jobs` contract (which includes archived assigned jobs per `auth-rbac-jobs.e2e-spec.ts`) intact while providing active non-archived pagination on `/my-jobs` required adding the narrowly scoped `GET /jobs/my` + `/api/my-jobs` path rather than altering `GET /jobs`.
+- Guarded against Node-vs-PostgreSQL clock skew on `chk_job_assignments_chronology` by sampling `clock_timestamp()` in PostgreSQL and clamping `unassignedAt >= assignedAt`.
+
+### Deferred to Later Sessions
+- **Session 4:** Job lifecycle transitions (`EN_ROUTE`, `ON_SITE`, `COMPLETED`), parts usage recording (`PartUsage`), completion-note & parts gate, notes and complete timeline UI viewer.
+- **Session 5:** Search/filter/sort controls on `/jobs`, bulk assignment, daily CSV dispatch export, dashboard KPIs/14-day chart, and running-late alerts/dismissal UI.
+- **Session 6:** Full demo dataset seeding, cloud deployment verification (Vercel, Render, managed PostgreSQL), and final submission wrap-up.

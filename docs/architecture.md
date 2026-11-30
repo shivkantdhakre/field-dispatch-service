@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status key:** Throughout this document, **Implemented (Sessions 1–2.2)** describes components built and verified in code, while **Planned (Sessions 3–6)** describes the designed architecture and deployment-specific settings.
+> **Status key:** Throughout this document, **Implemented (Sessions 1–3)** describes components built and verified in code, while **Planned (Sessions 4–6)** describes the designed architecture and deployment-specific settings.
 
 ---
 
@@ -37,7 +37,7 @@ flowchart LR
 ## 2. Moving Pieces and Responsibilities
 
 ### Frontend & BFF (`apps/web`)
-- **Implemented (Sessions 1–2.2):**
+- **Implemented (Sessions 1–3):**
   - Next.js 15 App Router workspace with React 19, Tailwind CSS v4, and ESLint 9 flat config.
   - Server-only environment helper ([`server-env.ts`](../apps/web/src/lib/server-env.ts)) failing closed in `production` (no `localhost`, TTL, or secret defaults) and strictly validating `BACKEND_API_URL`, `APP_ORIGIN`, `JWT_ACCESS_TTL` (identical duration parser to API), `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, `LOGIN_RATE_LIMIT_HMAC_SECRET` (distinct >= 32-char secrets), and `TRUST_PROXY_HOPS` without exposing secrets via `NEXT_PUBLIC_*`. Non-loopback production URLs require `https://`; local `production`-mode `next start` against loopback HTTP requires explicit `ALLOW_LOOPBACK_HTTP_IN_PRODUCTION=true`.
   - Per-instance BFF login IP pre-check ([`rate-limit-bff.ts`](../apps/web/src/lib/rate-limit-bff.ts)) resolving client IP from Vercel edge headers when `VERCEL=1` or right-to-left behind documented `TRUST_PROXY_HOPS` hops (`0` default ignores arbitrary `X-Forwarded-For` / `X-Real-IP` headers), paired with HMAC-signed `x-bff-client-ip` / `x-bff-timestamp` forwarding headers ([`bff.ts`](../apps/web/src/lib/bff.ts)).
@@ -46,23 +46,26 @@ flowchart LR
     - `GET /api/auth/me`
     - `POST /api/auth/logout`
     - `GET /api/jobs`, `POST /api/jobs`
+    - `GET /api/my-jobs`
     - `GET /api/jobs/[id]`, `PATCH /api/jobs/[id]`
     - `POST /api/jobs/[id]/archive`, `POST /api/jobs/[id]/restore`
-  - UI screens: `/`, `/login`, `(app)/dashboard`, `/jobs` (server-paginated list with dispatcher archive toggle), `/jobs/new`, `/jobs/[id]`, `/jobs/[id]/edit` (supporting descriptive edits on non-archived `COMPLETED` jobs with schedule fields disabled), and role-aware `AppShell` navigation.
-- **Planned (Sessions 3–6):**
-  - Technician assignment UI controls (`/jobs/[id]` and dedicated dispatch actions).
+    - `GET /api/technicians`
+    - `POST /api/jobs/[id]/assignments`
+    - `PATCH /api/jobs/[id]/assignments/[assignmentId]`, `DELETE /api/jobs/[id]/assignments/[assignmentId]`
+  - UI screens: `/`, `/login`, `(app)/dashboard`, `/jobs` (dispatcher queue with assignment management modal), `/my-jobs` (technician-scoped active non-archived assigned jobs), `/technicians` (dispatcher-only active technician directory), `/jobs/new`, `/jobs/[id]` (`JobDetailClient` with live assignment panel & modal for dispatchers, read-only for technicians), `/jobs/[id]/edit` (supporting descriptive edits on non-archived `COMPLETED` jobs with schedule fields disabled and structured `409` scheduling conflict alerts), and role-aware `AppShell` navigation.
+- **Planned (Sessions 4–6):**
   - Status transition and parts-used recording UI + full job timeline viewer.
   - Dashboard KPI cards, breakdowns, 14-day chart, bulk assignment dialog, CSV download trigger, and running-late alerts view with nav count badge.
 
 ### Backend (`apps/api`)
-- **Implemented (Sessions 1–2.2):**
+- **Implemented (Sessions 1–3):**
   - NestJS 11 bootstrap ([`main.ts`](../apps/api/src/main.ts)) + [`proxy-trust.ts`](../apps/api/src/common/config/proxy-trust.ts) configuring global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), disabling `x-powered-by`, **emitting no browser CORS headers**, and setting Express `trust proxy` explicitly to `false` (default `TRUST_PROXY_HOPS=0`), a bounded hop integer (`1..10`), or a `net.BlockList` CIDR/IP predicate (`TRUST_PROXY_CIDRS` with `::ffff:` IPv4 normalization)—never `app.set('trust proxy', true)`.
   - Global `AllExceptionsFilter` ([`all-exceptions.filter.ts`](../apps/api/src/common/filters/all-exceptions.filter.ts)) emitting `x-request-id` correlation headers, mapping `HttpException` and Prisma error codes (`P2002` -> `409`, `P2003` -> `400`, `P2025` -> `404`), and logging sanitised structured JSON (`statusCode`, `method`, `path`, safe error class/code) without leaking raw `exception.message`, DB URLs, or bearer tokens.
   - Global `ConfigModule` ([`env.config.ts`](../apps/api/src/common/config/env.config.ts)) failing closed in `production` (requiring `DATABASE_URL`, `APP_ORIGIN`, `APP_TIMEZONE`, `JWT_ACCESS_TTL`, `JWT_ACCESS_SECRET`, `BFF_CLIENT_IP_SECRET`, and `LOGIN_RATE_LIMIT_HMAC_SECRET` with distinct >= 32-char secrets and explicit proxy-trust validation).
-  - `PrismaModule`, `HealthModule` (`@Public()` `GET /health`), `UsersModule`, `AuthModule` (`POST /auth/login` protected by PostgreSQL-backed `LoginRateLimitGuard` using dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`, `GET /auth/me`, `POST /auth/logout`), and `JobsModule` (`POST /jobs`, `GET /jobs`, `GET /jobs/:id`, `PATCH /jobs/:id`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore`).
+  - `PrismaModule`, `HealthModule` (`@Public()` `GET /health`), `UsersModule` (including dispatcher-only `TechniciansController` `GET /technicians`), `AuthModule` (`POST /auth/login` protected by PostgreSQL-backed `LoginRateLimitGuard` using dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`, `GET /auth/me`, `POST /auth/logout`), `SchedulingModule` (shared 10-step `FOR UPDATE` locking & half-open overlap engine), `JobsModule` (`POST /jobs`, `GET /jobs`, `GET /jobs/my`, `GET /jobs/:id`, `PATCH /jobs/:id`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore`), and `AssignmentsModule` (`POST /jobs/:jobId/assignments`, `PATCH /jobs/:jobId/assignments/:assignmentId`, `DELETE /jobs/:jobId/assignments/:assignmentId`).
   - Global `JwtAuthGuard` (all routes authenticated unless marked `@Public()`) and `RolesGuard` (`@Roles(...)`).
-- **Planned (Sessions 3–6):**
-  - `AssignmentsModule` (10-step scheduling concurrency transactions), `PartsModule`, `EventsModule` (read/note endpoints), `DashboardModule`, `AlertsModule`, and CSV dispatch export.
+- **Planned (Sessions 4–6):**
+  - `PartsModule`, `EventsModule` (read/note endpoints), `DashboardModule`, `AlertsModule`, and CSV dispatch export.
 
 ### Database (`PostgreSQL`)
 - **Implemented (Sessions 1–2.2):**
@@ -118,63 +121,68 @@ Production startup fails closed in both API ([`env.config.ts`](../apps/api/src/c
 - `POST /api/auth/logout` verifies same-origin, notifies `POST /auth/logout` (`204`), and clears `fsd_access_token` (`maxAge: 0`, `path: '/'`, `httpOnly`, `sameSite: 'lax'`, `secure` in prod).
 - *Trade-off:* Because JWT verification is stateless (aside from user active-status lookup), a raw bearer token copied before logout remains valid until its `15m` `exp` expires unless token revocation storage is added later.
 
-### D. Technician Resource Scoping
+### D. Technician Resource Scoping & "My Jobs" Data Flow
 - `GET /jobs`:
   - `DISPATCHER`: queries all non-archived jobs (`archivedAt: null`), or all jobs when `?includeArchived=true`, ordered deterministically (`scheduledStartAt ASC, createdAt ASC, id ASC`) with database-side `skip`/`take` and `count`.
-  - `TECHNICIAN`: queries **only** jobs having an active `JobAssignment` (`technicianId: actor.id, unassignedAt: null`), including assigned archived jobs. Rejects `?includeArchived` with `403` and unknown query params like `?technicianId` with `400`.
+  - `TECHNICIAN`: queries **only** jobs having an active `JobAssignment` (`technicianId: actor.id, unassignedAt: null`), preserving Session 2 assigned-archived visibility. Rejects `?includeArchived` with `403` and unknown query params like `?technicianId` with `400`.
+- `GET /jobs/my` (`TECHNICIAN` only, proxied by Next.js `GET /api/my-jobs` for `/my-jobs`):
+  - Queries **only** non-archived jobs (`archivedAt: null`) with an active `JobAssignment` (`technicianId: actor.id, unassignedAt: null`), ordered deterministically and paginated in PostgreSQL. Rejects `DISPATCHER` (`403`) and tampered query parameters such as `technicianId` or `includeArchived` (`400`).
 - `GET /jobs/:id`:
   - `DISPATCHER`: returns any job or `404`.
   - `TECHNICIAN`: returns the job only if actively assigned to `actor.id`; otherwise returns **`404 Not Found`** so existence of unassigned jobs is never disclosed.
+- Browser navigation: `TECHNICIAN` requests to `/jobs` redirect to `/my-jobs`; `DISPATCHER` requests to `/my-jobs` redirect to `/jobs`; `/technicians` is restricted to `DISPATCHER` (`GET /technicians` guarded by `@Roles(UserRole.DISPATCHER)`).
 
 ---
 
-## 5. Job CRUD Request Lifecycle (Implemented in Sessions 2–2.1)
+## 5. Job CRUD, Assignment & Scheduling Lifecycle (Implemented in Sessions 2–3)
 
 1. **Create (`POST /jobs`):** `DISPATCHER` submits customer/site/description/priority/scheduledStartAt/duration; server forces `status = UNASSIGNED`, `scheduleVersion = 1`, `createdById = actor.id`, and writes `Job` + `JOB_CREATED` `JobEvent` inside one `prisma.$transaction`.
-2. **Update (`PATCH /jobs/:id`):** `DISPATCHER` updates allowed fields inside `prisma.$transaction` after acquiring a row-level **`SELECT "id" FROM "jobs" WHERE "id" = $1::uuid FOR UPDATE`** lock (`10s` timeout) and verifying optional `expectedUpdatedAt` (`409 Conflict` if stale). `forbidNonWhitelisted` rejects execution/lifecycle fields (`status`, `createdById`, `scheduleVersion`, `archivedAt`, `completedAt`, `completionNote`, `assignedTechnicians`).
+2. **Update (`PATCH /jobs/:id`):** `DISPATCHER` updates allowed fields inside `prisma.$transaction` (`10s` timeout) after acquiring a row-level **`SELECT "id" FROM "jobs" WHERE "id" = ANY($1::uuid[]) ORDER BY "id" ASC FOR UPDATE`** lock and verifying optional `expectedUpdatedAt` (`409 Conflict` if stale). `forbidNonWhitelisted` rejects execution/lifecycle fields.
    - Non-archived **`COMPLETED` jobs** permit descriptive corrections (`customerName`, `siteAddress`, `description`, `priority`) while rejecting `scheduledStartAt` or `estimatedDurationMinutes` changes with `409 Conflict`.
    - Archived jobs cannot be edited (`409 Conflict`).
-   - On non-completed jobs, when `scheduledStartAt` instant or `estimatedDurationMinutes` changes, `scheduleVersion` increments by 1 and `JOB_UPDATED` records `changedFields`, before/after values, and `scheduleChanged: true`. *(Session 3 will extend this locked transaction by locking assigned technician `users` rows in sorted UUID order and running interval overlap validation.)*
-3. **Archive / Restore (`POST /jobs/:id/archive`, `POST /jobs/:id/restore`):** Acquires row-level `FOR UPDATE` lock inside `prisma.$transaction`, checks optional `expectedUpdatedAt`, atomically sets/clears `archivedAt`, and appends `JOB_ARCHIVED` / `JOB_RESTORED` (`409` on invalid archive state or stale concurrency timestamp). Status and history are never erased.
+   - Descriptive-only edits and unassigned jobs skip technician locks and overlap validation.
+   - On non-completed assigned jobs, when `scheduledStartAt` UTC instant or `estimatedDurationMinutes` changes, `JobsService.update()` locks all active assigned technician `users` rows in ascending UUID order, re-reads active assignments, and calls `SchedulingService.assertNoScheduleConflicts()` against all other active non-archived non-completed jobs before updating and incrementing `scheduleVersion` by 1.
+3. **Archive / Restore (`POST /jobs/:id/archive`, `POST /jobs/:id/restore`):** Acquires row-level `FOR UPDATE` lock on the job (`10s` timeout). On `restore`, if the job is non-completed and has active assignments, locks those technician rows in sorted UUID order and rejects (`409 Conflict`) if restoring would conflict with bookings created while the job was archived.
+4. **Assign / Unassign / Reassign (`AssignmentsModule` -> `POST /jobs/:jobId/assignments`, `DELETE /jobs/:jobId/assignments/:assignmentId`, `PATCH /jobs/:jobId/assignments/:assignmentId`):** `DISPATCHER`-only endpoints using `SchedulingService` inside `prisma.$transaction` (`JOB_MUTATION_TX_OPTIONS`) following the 10-step protocol below. `scheduleVersion` never increments on assignment-only changes.
 
 ---
 
-## 6. Scheduling Concurrency Protocol (Planned for Session 3)
+## 6. Scheduling Concurrency Protocol (Implemented in Session 3)
 
-Each job defines a half-open scheduled window **`[start, end)`** where `end = scheduled_start_at + estimated_duration_minutes`, overlapping iff `existingStart < newEnd && existingEnd > newStart` (back-to-back jobs allowed).
+Each job defines a half-open scheduled window **`[start, end)`** where `end = scheduled_start_at + estimated_duration_minutes`, overlapping iff `existingStart < newEnd && existingEnd > newStart` (adjacent back-to-back jobs allowed; UTC instants passed explicitly as ISO strings cast to `::timestamptz` to eliminate DB session timezone drift).
 
-Every operation altering technician schedules (individual assignment, unassignment, reassignment, schedule updates, per-job bulk assignment) will execute inside `prisma.$transaction` (`READ COMMITTED`) using the 10-step sorted-UUID `SELECT ... FOR UPDATE` protocol:
-1. Begin transaction.
-2. Lock target `jobs` rows in sorted UUID order (`FOR UPDATE`).
-3. Identify all affected technicians.
-4. Lock affected active `TECHNICIAN` `users` rows in sorted UUID order (`FOR UPDATE`).
-5. Query active assignments (`unassigned_at IS NULL`) joined to non-archived, non-completed jobs.
-6. Exclude the edited job itself during schedule updates.
-7. Reject overlaps with `409 Conflict` explaining the conflicting window.
-8. Apply assignment/unassignment/schedule updates (incrementing `schedule_version` on schedule changes).
-9. Record `job_events` in the same transaction.
-10. Commit.
+Every operation altering technician assignments or assigned job schedules executes inside `prisma.$transaction` (`READ COMMITTED`, `10_000 ms` timeout) in [`SchedulingService`](../apps/api/src/scheduling/scheduling.service.ts), [`AssignmentsService`](../apps/api/src/assignments/assignments.service.ts), and [`JobsService`](../apps/api/src/jobs/jobs.service.ts) using the deterministic 10-step sorted-UUID `SELECT ... FOR UPDATE` protocol:
+1. Begin interactive transaction (`JOB_MUTATION_TX_OPTIONS`).
+2. Normalize, deduplicate, and sort target job UUIDs lexicographically.
+3. Acquire `FOR UPDATE` row locks on target `jobs` rows (`ORDER BY "id" ASC FOR UPDATE`; `404` if missing).
+4. Reload the locked job and validate state (`archivedAt === null`, `status !== COMPLETED`, optional `expectedUpdatedAt`).
+5. Reload active assignments (`unassignedAt IS NULL`) and validate target assignment existence/active state (`404` missing/wrong job, `409` already unassigned).
+6. Collect affected technician IDs (union of currently active technicians, new/replacement technician, and/or previous technician), normalize, deduplicate, and sort lexicographically.
+7. Acquire `FOR UPDATE` row locks on affected `users` rows (`ORDER BY "id" ASC FOR UPDATE`). Validate new/replacement technician existence (`404`), `role === TECHNICIAN` (`400`), and `isActive === true` (`409`).
+8. Re-read active assignments for the target job (blocking duplicate active `(jobId, technicianId)` with `409` and checking last-technician `EN_ROUTE`/`ON_SITE` constraints) and run the half-open overlap query across other active (`unassigned_at IS NULL`), non-archived (`archived_at IS NULL`), non-completed (`status <> 'COMPLETED'`) jobs for each candidate/rescheduled technician, rejecting overlaps with structured `409 Conflict` (`code: 'SCHEDULING_CONFLICT'`) identifying technician, conflicting job ID, customer, and formatted window.
+9. Apply assignment soft-unassignments/creations, job status transitions (`UNASSIGNED <-> ASSIGNED`; preserved on `EN_ROUTE`/`ON_SITE` additions and reassignments), `scheduleVersion` bumps (schedule edits only), and immutable `JobEvent` inserts (`TECHNICIAN_ASSIGNED`, `TECHNICIAN_UNASSIGNED`, `JOB_UPDATED`) in the same transaction.
+10. Reload and return the committed `JobResponseDto` (including `assignmentId`) and commit.
 
 ---
 
-## 7. Job Lifecycle & Finalised Unassignment Policy (Planned for Sessions 3–4)
+## 7. Job Lifecycle & Unassignment Policy (Partial: Sessions 3–4)
 
 ```text
 UNASSIGNED ──▶ ASSIGNED ──▶ EN_ROUTE ──▶ ON_SITE ──▶ COMPLETED
 ```
 
-- Assigning >= 1 technician transitions `UNASSIGNED -> ASSIGNED`; technicians advance `ASSIGNED -> EN_ROUTE -> ON_SITE -> COMPLETED`; `COMPLETED` requires `completion_note` and >= 1 `part_usages` row and is terminal.
-- Last-technician unassignment (dispatcher-only; technicians cannot unassign themselves):
-  - `ASSIGNED` -> revert to `UNASSIGNED`
-  - `EN_ROUTE` / `ON_SITE` -> **reject** until a replacement technician is assigned
-  - `COMPLETED` -> **reject** all assignment edits
+- **Implemented (Session 3):**
+  - Assigning the first technician to `UNASSIGNED` transitions `UNASSIGNED -> ASSIGNED`; adding more technicians preserves `ASSIGNED`, `EN_ROUTE`, or `ON_SITE`.
+  - Dispatcher-only last-technician unassignment: `ASSIGNED` reverts to `UNASSIGNED`; `EN_ROUTE` / `ON_SITE` rejects last-technician removal (`409 Conflict`) until replaced atomically via `PATCH /jobs/:jobId/assignments/:assignmentId`; `COMPLETED` and archived jobs reject all assignment mutations (`409`).
+- **Planned (Session 4):**
+  - Technician lifecycle transitions `ASSIGNED -> EN_ROUTE -> ON_SITE -> COMPLETED`; `COMPLETED` requires `completion_note` and >= 1 `part_usages` row and is terminal.
 
 ---
 
 ## 8. Business Timezone Strategy
 
-- `APP_TIMEZONE` (default `Asia/Kolkata`) is validated at startup; UTC instants are stored in `TIMESTAMPTZ(6)`.
-- Web forms/displays format and convert scheduled date/time in `APP_TIMEZONE` (`Asia/Kolkata`), and Sessions 3–5 reporting/CSV exports will compute day boundaries in `APP_TIMEZONE`.
+- `APP_TIMEZONE` (`Asia/Kolkata`) is validated at startup; UTC instants are stored in `TIMESTAMPTZ(6)`.
+- Conflict descriptions, job windows, and assignment timestamps format in `APP_TIMEZONE`, while all overlap comparisons execute in UTC instants.
 
 ---
 
@@ -182,4 +190,4 @@ UNASSIGNED ──▶ ASSIGNED ──▶ EN_ROUTE ──▶ ON_SITE ──▶ COM
 
 - Microservices, Redis, BullMQ, Kafka, Kubernetes.
 - Public user registration.
-- Session 3–6 features: technician assignment/reassignment endpoints, overlap service, lifecycle status transitions, parts recording, timeline UI, dashboard charts, bulk assignment, advanced search/filter/sort, CSV export, and late alerts.
+- Session 4–6 features: lifecycle status transitions (`EN_ROUTE`, `ON_SITE`, `COMPLETED`), parts recording, completion notes, notes/timeline viewer, dashboard KPIs/14-day charts, bulk assignment, search/filter/sort enhancements, CSV export, and running-late alerts.

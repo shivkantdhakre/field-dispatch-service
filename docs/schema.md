@@ -5,7 +5,7 @@ This document describes the PostgreSQL relational schema defined in [`apps/api/p
 2. [`apps/api/prisma/migrations/20261201010000_strengthen_constraints_and_indexes/migration.sql`](../apps/api/prisma/migrations/20261201010000_strengthen_constraints_and_indexes/migration.sql)
 3. [`apps/api/prisma/migrations/20261201020000_add_login_rate_limits/migration.sql`](../apps/api/prisma/migrations/20261201020000_add_login_rate_limits/migration.sql)
 
-> **Session 2, 2.1 & 2.2 Schema Note:** Session 2 required no schema changes beyond Session 1 tables (`users`, `jobs`, `job_assignments`, `part_usages`, `job_events`, `late_alert_dismissals`). Session 2.1 added an operational **`login_rate_limits`** table (additive migration #3). **Session 2.2 introduced zero schema changes or new migrations**; only key derivation (`LOGIN_RATE_LIMIT_HMAC_SECRET`) and test-database role isolation evolved.
+> **Session 2–3 Schema Note:** Session 2 required no schema changes beyond Session 1 tables (`users`, `jobs`, `job_assignments`, `part_usages`, `job_events`, `late_alert_dismissals`). Session 2.1 added an operational **`login_rate_limits`** table (additive migration #3). **Sessions 2.2 and 3 introduced zero schema changes or new migrations**; Session 3 leverages the existing `job_assignments` columns, partial unique index `uq_job_assignments_active_job_technician`, active-assignment indexes (`idx_job_assignments_active_technician`, `job_assignments_technician_id_unassigned_at_idx`, `job_assignments_job_id_unassigned_at_idx`), and `JobEventType` values directly.
 
 ---
 
@@ -68,7 +68,10 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 | `unassigned_by_id` | `UUID` | Yes | FK -> `users(id)` (`ON DELETE RESTRICT`) | Dispatcher who unassigned (`NULL` if active) |
 | `unassigned_at` | `TIMESTAMPTZ(6)` | Yes | `NULL` if active | Unassignment timestamp |
 
-*(Already used in Session 2 for technician-scoped `GET /jobs` and `GET /jobs/:id` queries.)*
+**Soft-Unassignment & Active Query Semantics (Implemented in Session 3):**
+- Rows are never physically deleted; unassignment and atomic reassignment populate `unassigned_by_id` and `unassigned_at` (`>= assigned_at`, protected against Node/PostgreSQL clock skew by reading `clock_timestamp()` inside the transaction and clamping `unassignedAt >= assignedAt`).
+- Partial unique index `uq_job_assignments_active_job_technician` on `(job_id, technician_id) WHERE unassigned_at IS NULL` prevents two simultaneously active assignments for the same `(job_id, technician_id)` while permitting future re-assignment rows after soft unassignment.
+- Overlap detection queries active assignments (`ja.unassigned_at IS NULL`) joined to `jobs` (`j.archived_at IS NULL AND j.status <> 'COMPLETED'`), using `idx_job_assignments_active_technician` and `job_assignments_technician_id_unassigned_at_idx`. **Overlap exclusion itself is enforced at the application transaction layer via `FOR UPDATE` row locking on `jobs` and `users`, not via a PostgreSQL `EXCLUDE` constraint.**
 
 ### `part_usages`
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Purpose |
@@ -92,7 +95,10 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 | `metadata` | `JSONB` | No | `'{}'::jsonb`, `chk_job_events_metadata_is_object` | Structured JSON object payload |
 | `created_at` | `TIMESTAMPTZ(6)` | No | `CURRENT_TIMESTAMP` | Immutable event timestamp |
 
-**Job Event Transactionality (Implemented in Session 2):** Every `JobsService` write (`create`, `update`, `archive`, `restore`) executes inside `prisma.$transaction` so the `Job` mutation and its corresponding `JobEvent` (`JOB_CREATED`, `JOB_UPDATED`, `JOB_ARCHIVED`, `JOB_RESTORED`) commit or roll back atomically. Trigger `trg_job_events_append_only` rejects any `UPDATE` or `DELETE`.
+**Job Event Transactionality (Implemented in Sessions 2–3):** Every `JobsService` and `AssignmentsService` write (`create`, `update`, `archive`, `restore`, `assign`, `unassign`, `reassign`) executes inside `prisma.$transaction` so domain mutations and `JobEvent` inserts commit or roll back atomically.
+- `TECHNICIAN_ASSIGNED` metadata records `assignmentId`, `technicianId`, `technicianName`, `assignedAt`, `statusChanged` (and `reassignedFromAssignmentId` / `reassignedFromTechnicianId` / `reassignedFromTechnicianName` / `reason: "reassignment"` during atomic replacement), setting `previousStatus`/`newStatus` when transitioning `UNASSIGNED -> ASSIGNED`.
+- `TECHNICIAN_UNASSIGNED` metadata records `assignmentId`, `technicianId`, `technicianName`, `unassignedAt`, `remainingTechnicianCount` / `statusChanged` (or `reassignedTo*` / `reason: "reassignment"` during replacement), setting `previousStatus`/`newStatus` when reverting `ASSIGNED -> UNASSIGNED`.
+- Trigger `trg_job_events_append_only` rejects any `UPDATE` or `DELETE` on `job_events`.
 
 ### `late_alert_dismissals`
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Purpose |
@@ -143,8 +149,8 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 6. **Valid rate-limit counters & windows:** `chk_login_rate_limits_positive_count` (`attempt_count >= 1`) and `chk_login_rate_limits_window_order` (`expires_at > window_started_at`).
 
 ### Enforced by Application Code
-- **Sessions 2–2.2 (Implemented):** Argon2id password verification, `is_active` validation on every request, RBAC (`DISPATCHER` vs. `TECHNICIAN`), technician scoping (`404` concealment), strict DTO whitelisting (`forbidNonWhitelisted`), row-level `SELECT ... FOR UPDATE` job locking + optional `expectedUpdatedAt` conflict checks (`409`), descriptive-only editing on `COMPLETED` jobs (`409` on schedule changes), `scheduleVersion` increments on non-completed schedule changes, archive/restore conflict checks, atomic `JobEvent` logging, PostgreSQL-backed `ip:`/`acct:` login rate limiting with dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`, and live test-role capability checks.
-- **Sessions 3–5 (Planned):** Enforcing `users.role = 'TECHNICIAN'` and `is_active = true` on assignments, scheduling interval overlap checks (`FOR UPDATE` locking), lifecycle transitions, >= 1 part requirement on completion, bulk outcomes, and `APP_TIMEZONE` reporting.
+- **Sessions 2–3 (Implemented):** Argon2id password verification, `is_active` validation on every request, RBAC (`DISPATCHER` vs. `TECHNICIAN`), technician scoping (`GET /jobs`, `GET /jobs/my` non-archived active assignments, `404` concealment on `GET /jobs/:id`), strict DTO whitelisting (`forbidNonWhitelisted`), row-level `SELECT ... FOR UPDATE` job-then-technician locking in sorted UUID order, half-open `[start, end)` scheduling overlap validation across assignments/schedule updates/job restores, technician eligibility (`role = 'TECHNICIAN'`, `is_active = true`), atomic reassignment and Decision 14 last-technician policy, optional `expectedUpdatedAt` conflict checks (`409`), descriptive-only editing on `COMPLETED` jobs (`409` on schedule changes), `scheduleVersion` increments only on non-completed schedule-window changes, archive/restore conflict checks, atomic `JobEvent` logging, PostgreSQL-backed `ip:`/`acct:` login rate limiting with dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`, and live test-role capability checks.
+- **Sessions 4–5 (Planned):** Lifecycle transitions (`EN_ROUTE -> ON_SITE -> COMPLETED`), >= 1 part requirement and completion note gate, timeline UI, bulk outcomes, search/filter/sort, and `APP_TIMEZONE` dashboard/CSV reporting.
 
 ---
 

@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, and 2.2. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, and 3. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
 
 ---
 
@@ -206,3 +206,48 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Refuse `NODE_ENV=production` startup/runtime execution unless `DATABASE_URL` (API), `BACKEND_API_URL` (BFF), `APP_ORIGIN`, `JWT_ACCESS_SECRET` (API), `JWT_ACCESS_TTL`, `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, and `LOGIN_RATE_LIMIT_HMAC_SECRET` are explicitly valid, with non-loopback `https://` enforcement and explicit `ALLOW_LOOPBACK_HTTP_IN_PRODUCTION=true` opt-in for local `next start` checks.
 - **Rejected:** Silently falling back to `http://localhost:3000`, `15m`, or `Asia/Kolkata` in production mode.
 - **Why:** Prevents misconfigured cloud deployments from booting with development origins or weak defaults.
+
+---
+
+## Decision 26 — Half-Open UTC Schedule Intervals `[start, end)` & Derived End Time
+
+- **Chose:** Define every job's scheduled interval as the half-open UTC range `[scheduledStartAt, scheduledStartAt + estimatedDurationMinutes)`, comparing overlaps via `existingStart < candidateEnd AND existingEnd > candidateStart` with explicit UTC ISO strings cast to `::timestamptz` in SQL, and keeping `scheduledEndAt` derived rather than adding a persisted column.
+- **Rejected:** Closed intervals `[start, end]` (which would forbid back-to-back jobs like 09:00–10:00 and 10:00–11:00), comparing local-timezone strings or calendar dates, or storing a redundant `scheduled_end_at` column.
+- **Why:** Back-to-back field appointments are standard in dispatch operations, UTC ISO `::timestamptz` binding avoids PostgreSQL session-`TimeZone` conversion drift, and keeping `scheduledEndAt` derived eliminates schedule-window synchronization bugs.
+- **Trade-off:** Computed end times require SQL expression evaluation (`scheduled_start_at + estimated_duration_minutes * INTERVAL '1 minute'`) instead of a direct stored-column index, which is fast at ~12 technicians and can later move to a generated `tstzrange` + GiST exclusion if scale grows 100x.
+
+---
+
+## Decision 27 — Deterministic Job-Then-Technician `FOR UPDATE` Row-Lock Ordering
+
+- **Chose:** Execute every assignment mutation (`assign`, `unassign`, `reassign`), assigned schedule update (`JobsService.update()`), and assigned job restore (`JobsService.restore()`) inside `prisma.$transaction` (`READ COMMITTED`, `10_000 ms` timeout) acquiring PostgreSQL `SELECT ... FOR UPDATE` row locks strictly in ascending UUID order: target `jobs` rows first, then affected `users` rows (`WHERE "id" = ANY($1::uuid[]) ORDER BY "id" ASC FOR UPDATE`), using each technician's `users` row as the serialization point across concurrent operations touching different jobs.
+- **Rejected:** Locking `jobs` alone (which cannot prevent two concurrent transactions on different jobs from assigning the same technician simultaneously), locking technician rows before job rows, `SERIALIZABLE` retry loops, PostgreSQL advisory locks, or Redis locks.
+- **Why:** Locking a technician's `users` row serializes all concurrent bookings, reassignments, schedule edits, and restores for that technician under `READ COMMITTED` without external lock services, while the strict job-then-technician sorted-UUID lock hierarchy prevents deadlocks even under opposite-order concurrent reassignments.
+- **Trade-off:** Competing mutations for the same technician wait briefly for the active transaction (sub-10ms typical); descriptive-only edits and schedule updates on unassigned jobs intentionally skip technician locking to avoid unnecessary contention.
+
+---
+
+## Decision 28 — Active Dispatch Availability Consumption Rule
+
+- **Chose:** Count only jobs with an active assignment (`unassigned_at IS NULL`) that are non-archived (`archived_at IS NULL`), non-completed (`status <> 'COMPLETED'`), and not the candidate job itself (`id <> excludeJobId`) when checking technician availability; additionally validate active assignments on `JobsService.restore()` so restoring a previously archived non-completed assigned job cannot double-book a technician booked during archival.
+- **Rejected:** Letting `COMPLETED` or archived jobs block future bookings, deleting `job_assignments` rows to clear availability, or allowing `restore()` to skip conflict checks.
+- **Why:** Field technicians who finish early or whose jobs are archived must be schedulable for new dispatches without erasing historical assignment records, while validating `restore()` closes the race between archiving and re-booking.
+- **Trade-off:** Once a job is `COMPLETED` or archived, its historical assignments remain immutable in `job_assignments` for auditability while consuming zero future capacity; restoring an archived job later requires resolving any overlapping active bookings first (`409 Conflict`).
+
+---
+
+## Decision 29 — Assignment Eligibility, Status Policy & Atomic Reassignment
+
+- **Chose:** Enforce a uniform HTTP policy (`404` for missing job/technician/assignment or cross-job assignment ID; `400` for malformed inputs, forged audit fields, or assigning a `DISPATCHER` user; `409` for inactive technicians, duplicate active assignments, same-technician reassignment, already-unassigned rows, archived/completed jobs, scheduling overlaps with structured `conflict`/`conflicts` payload, and removing the last technician from `EN_ROUTE`/`ON_SITE` jobs), implement reassignment as one atomic transaction (`PATCH /jobs/:jobId/assignments/:assignmentId`), and stamp `unassignedAt` using PostgreSQL `clock_timestamp()` clamped to `>= assignedAt`.
+- **Rejected:** Allowing dispatchers to assign themselves or inactive users, running frontend delete-then-post reassignment calls, silently reverting `EN_ROUTE`/`ON_SITE` jobs to `UNASSIGNED`, or trusting browser timestamps (`assignedAt` / `assignedById` / `unassignedById`).
+- **Why:** Preserves Decision 14 (never stranding an in-progress field job), avoids partial reassignment states if the second step fails, prevents Node-vs-PostgreSQL clock drift from tripping `chk_job_assignments_chronology`, and keeps `scheduleVersion` strictly tied to scheduled window changes rather than assignment list changes.
+- **Trade-off:** Reassigning to a technician who is already actively assigned to the same job (including the same technician) is rejected with `409` rather than treated as a no-op, avoiding spurious unassign/assign audit churn.
+
+---
+
+## Decision 30 — Dedicated Technician `GET /jobs/my` & `/api/my-jobs` for Non-Archived "My Jobs"
+
+- **Chose:** Introduce `GET /jobs/my` (`@Roles(UserRole.TECHNICIAN)`) and explicit Next.js BFF `GET /api/my-jobs` backing `/my-jobs` (filtering `archivedAt: null` and active `JobAssignment` for `actor.id`, using `ListMyJobsQueryDto` with only `page`/`pageSize`), while keeping Session 2's `GET /jobs` behavior intact for existing API scoping tests and redirecting technicians from `/jobs` to `/my-jobs` in the browser UI.
+- **Rejected:** Mutating `GET /jobs` to drop archived assigned jobs (which would break existing Session 2 technician scoping guarantees on `GET /jobs`), or filtering out archived jobs client-side in Next.js (which would break server-side `total` pagination counts).
+- **Why:** Technicians viewing their active daily queue at `/my-jobs` see only active, non-archived assigned jobs with accurate PostgreSQL pagination counts and zero ability to query another technician's queue, without regressing Session 2's `GET /jobs` contract.
+- **Trade-off:** Maintains one extra narrowly scoped read route (`GET /jobs/my`) alongside `GET /jobs` (`@Get('my')` declared before `@Get(':id')` in `JobsController`).

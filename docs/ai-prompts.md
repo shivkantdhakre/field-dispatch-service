@@ -115,3 +115,27 @@ Requested closing final configuration, proxy-trust, secret-separation, and test-
 - **Vercel/Render proxy header lookup:** Checked official Render & Vercel reverse-proxy header behavior via web search so proxy docs reflect only verified behavior (`VERCEL=1` `x-vercel-forwarded-for`, Render `X-Forwarded-For` right-to-left caveats without inventing static IP ranges).
 - **Fixed Jest/ts-jest diagnostics:** Replaced `import type { NextRequest } from 'next/server'` in `rate-limit-bff.ts` with structural `HeaderReadableRequest` so `apps/api` Jest tests validate `apps/web` modules cleanly; explicitly typed `nodeEnv: string | undefined` in `server-env.ts` to match Next.js `NODE_ENV` union types; passed explicit `trustProxyHops`/`trustProxyCidrs` options into `createTestApp()` because `@nestjs/config`'s static `AppModule` decorator evaluates `.env` at import time.
 - **Verification results:** Passed `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (**7 suites, 53 tests passing** using least-privilege `dispatch_test`), `pnpm build`, live `dist/main.js` missing-secret startup rejection, live `dispatch_test` dev-DB block check, live `next start` + API HTTP verification, and idempotent `pnpm prisma:seed`.
+
+
+---
+
+## 7. Session 3 — Technician Assignment & Scheduling Engine
+
+### Prompt
+Requested full Session 3 implementation without prematurely adding Session 4–6 features:
+1. Verify baseline Git state (`main` at `fc9f7779aaf511d146873f4fa374a4b4bffe8f98`), existing schema, and tests.
+2. Implement dispatcher-only technician assignment (`POST /jobs/:jobId/assignments`), soft unassignment (`DELETE /jobs/:jobId/assignments/:assignmentId`), atomic reassignment (`PATCH /jobs/:jobId/assignments/:assignmentId`), and active technician roster (`GET /technicians`), including `assignmentId` in `JobResponseDto`.
+3. Enforce the 10-step `prisma.$transaction` (`10_000 ms`, `READ COMMITTED`) deterministic job-then-technician `FOR UPDATE` sorted-UUID locking protocol and half-open `[start, end)` UTC overlap checks across assignment, reassignment, `JobsService.update()` schedule edits, and `JobsService.restore()` on assigned jobs, plus Decision 14 last-technician rules and `UNASSIGNED <-> ASSIGNED` consistency.
+4. Implement explicit Next.js BFF routes (`/api/technicians`, `/api/jobs/[id]/assignments`, `/api/jobs/[id]/assignments/[assignmentId]`, `/api/my-jobs`), dispatcher assignment modal with structured `409` conflict details, and technician `/my-jobs` view + role-aware navigation.
+5. Add unit, overlap boundary, and multi-instance concurrency tests (Tests A–G), update `docs/*.md` and `SUBMISSION.md`, verify live builds/BFF, and commit incrementally.
+
+### What was generated / changed
+- **Backend (`apps/api/src/`):** Added `SchedulingModule`/`SchedulingService`, `AssignmentsModule`/`AssignmentsController`/`AssignmentsService` + DTOs, `TechniciansController` + `UsersService.listActiveTechnicians()`, `job-response.mapper.ts` (exposing `assignmentId`), `ListMyJobsQueryDto` + `GET /jobs/my`, and integrated technician locking + overlap validation into `JobsService.update()` and `JobsService.restore()`. Zero schema migrations were needed.
+- **BFF & Frontend (`apps/web/src/`):** Added `DELETE` support to `forwardJsonToBackend()` in `lib/bff.ts`, conflict types in `lib/types.ts`, 4 explicit BFF routes (`/api/technicians`, `/api/jobs/[id]/assignments`, `/api/jobs/[id]/assignments/[assignmentId]`, `/api/my-jobs`), `ConflictAlert`, `AssignmentModal`, `JobDetailClient`, `MyJobsClient`, updated `JobsListClient`, `JobDetailActions`, `JobForm`, `AppShell`, `/jobs`, `/jobs/[id]`, `/dashboard`, and added `/my-jobs` and `/technicians`.
+- **Tests & Docs:** Added `src/scheduling/scheduling.service.spec.ts` and `test/assignments-scheduling.e2e-spec.ts`; updated `docs/architecture.md`, `docs/schema.md`, `docs/decisions.md`, `docs/plan.md`, `docs/ai-prompts.md`, and `SUBMISSION.md`.
+
+### What was corrected & manually verified
+- **Prisma Proxy spread in rollback tests:** Initial E2E rollback assertions copied `tx` with `{ ...tx }`, which broke Prisma's internal Proxy (`tx.$queryRaw is not a function`). Replaced with `new Proxy(tx, ...)` so `lockJobRowsForUpdate` and PostgreSQL writes execute before the simulated `jobEvent.create` failure triggers a real DB rollback.
+- **Preserving Session 2 `GET /jobs` vs. non-archived `/my-jobs`:** Kept `GET /jobs` unchanged (so Session 2's `auth-rbac-jobs.e2e-spec.ts` archived-assigned expectation passes) and introduced `GET /jobs/my` + `/api/my-jobs` for `/my-jobs` active non-archived technician pagination.
+- **Clock-skew protection & restore race:** Used PostgreSQL `clock_timestamp()` clamped `>= assignedAt` for `unassignedAt` (`chk_job_assignments_chronology`), and extended `JobsService.restore()` to lock active technicians and check overlaps when restoring non-completed assigned jobs.
+- **Verification results:** Passed `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build` (`nest build` + `next build`), `pnpm test` (**9 suites, 71 tests passing** against isolated `field_service_dispatch_test` with `dispatch_test`), and live `next start` + `dist/main.js` HTTP/BFF/SSR checks. Attempted live Chrome DevTools browser verification via the `browser` subagent, which reported an environment block because Chrome remote debugging (`DevToolsActivePort`) was not active on the host.
