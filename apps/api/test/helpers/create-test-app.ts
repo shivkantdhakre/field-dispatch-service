@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import type { Express } from 'express';
 import { AppModule } from '../../src/app.module';
 
 export async function createTestApp(): Promise<INestApplication> {
@@ -8,6 +9,11 @@ export async function createTestApp(): Promise<INestApplication> {
   }).compile();
 
   const app = moduleRef.createNestApplication();
+  const instance = app.getHttpAdapter().getInstance() as Partial<Express>;
+  if (typeof instance.disable === 'function') {
+    instance.disable('x-powered-by');
+  }
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

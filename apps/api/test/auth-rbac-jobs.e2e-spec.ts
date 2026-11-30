@@ -206,6 +206,7 @@ describe('Session 2 Auth, RBAC, Job Management & PostgreSQL Transactions (e2e)',
     });
 
     it('enforces validation, uniform generic rejection, and 5/min IP rate limiting on POST /auth/login', async () => {
+      await prisma.loginRateLimit.deleteMany();
       const isolatedApp = await createTestApp();
       const isolatedServer = isolatedApp.getHttpServer() as App;
 

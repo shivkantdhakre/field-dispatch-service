@@ -1,33 +1,49 @@
 import { PrismaClient, UserRole } from '@prisma/client';
 import * as argon2 from 'argon2';
 
-interface SeedUserSpec {
+export interface SeedUserSpec {
   name: string;
   email: string;
   password: string;
   expectedRole: UserRole;
 }
 
-function readRequiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
+export type SeedUserOutcome = 'created' | 'unchanged' | 'skipped_inactive';
+
+export function assertSeedAllowed(env: NodeJS.ProcessEnv = process.env): void {
+  const isProd = (env.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const explicitAllow = (env.ALLOW_PRODUCTION_SEED || '').trim() === 'true';
+
+  if (isProd && !explicitAllow) {
+    throw new Error(
+      'Refusing to run demo seed in production without ALLOW_PRODUCTION_SEED=true',
+    );
+  }
+}
+
+export function readRequiredSeedEnv(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const value = env[name]?.trim();
   if (!value) {
     throw new Error(`Missing required seed environment variable: ${name}`);
   }
   return value;
 }
 
-function normalizeEmail(email: string): string {
+export function normalizeSeedEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-async function seedDemoUser(
+export async function seedDemoUser(
   prisma: PrismaClient,
   spec: SeedUserSpec,
-): Promise<'created' | 'updated'> {
-  const email = normalizeEmail(spec.email);
+): Promise<SeedUserOutcome> {
+  const email = normalizeSeedEmail(spec.email);
   const existing = await prisma.user.findUnique({
     where: { email },
-    select: { id: true, role: true },
+    select: { id: true, role: true, isActive: true },
   });
 
   if (existing && existing.role !== spec.expectedRole) {
@@ -36,21 +52,20 @@ async function seedDemoUser(
     );
   }
 
+  if (existing && !existing.isActive) {
+    console.warn(
+      `Skipped inactive account "${email}" (${spec.expectedRole}): explicit manual reactivation is required`,
+    );
+    return 'skipped_inactive';
+  }
+
+  if (existing) {
+    return 'unchanged';
+  }
+
   const passwordHash = await argon2.hash(spec.password, {
     type: argon2.argon2id,
   });
-
-  if (existing) {
-    await prisma.user.update({
-      where: { id: existing.id },
-      data: {
-        name: spec.name,
-        passwordHash,
-        isActive: true,
-      },
-    });
-    return 'updated';
-  }
 
   await prisma.user.create({
     data: {
@@ -61,47 +76,65 @@ async function seedDemoUser(
       isActive: true,
     },
   });
+
   return 'created';
 }
 
-async function main(): Promise<void> {
+export async function seedDemoAccounts(
+  prisma: PrismaClient,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{
+  dispatcher: SeedUserOutcome;
+  technician: SeedUserOutcome;
+}> {
+  assertSeedAllowed(env);
+
   const dispatcherSpec: SeedUserSpec = {
     name: 'Field Operations Dispatcher',
-    email: readRequiredEnv('SEED_DISPATCHER_EMAIL'),
-    password: readRequiredEnv('SEED_DISPATCHER_PASSWORD'),
+    email: readRequiredSeedEnv('SEED_DISPATCHER_EMAIL', env),
+    password: readRequiredSeedEnv('SEED_DISPATCHER_PASSWORD', env),
     expectedRole: UserRole.DISPATCHER,
   };
 
   const technicianSpec: SeedUserSpec = {
     name: 'Field Service Technician',
-    email: readRequiredEnv('SEED_TECHNICIAN_EMAIL'),
-    password: readRequiredEnv('SEED_TECHNICIAN_PASSWORD'),
+    email: readRequiredSeedEnv('SEED_TECHNICIAN_EMAIL', env),
+    password: readRequiredSeedEnv('SEED_TECHNICIAN_PASSWORD', env),
     expectedRole: UserRole.TECHNICIAN,
   };
 
   if (
-    normalizeEmail(dispatcherSpec.email) ===
-    normalizeEmail(technicianSpec.email)
+    normalizeSeedEmail(dispatcherSpec.email) ===
+    normalizeSeedEmail(technicianSpec.email)
   ) {
     throw new Error(
       'SEED_DISPATCHER_EMAIL and SEED_TECHNICIAN_EMAIL must be distinct email addresses',
     );
   }
 
+  const dispatcher = await seedDemoUser(prisma, dispatcherSpec);
+  const technician = await seedDemoUser(prisma, technicianSpec);
+
+  console.log(
+    `Demo seed summary: ${normalizeSeedEmail(dispatcherSpec.email)} (${UserRole.DISPATCHER}: ${dispatcher}), ${normalizeSeedEmail(technicianSpec.email)} (${UserRole.TECHNICIAN}: ${technician})`,
+  );
+
+  return { dispatcher, technician };
+}
+
+async function main(): Promise<void> {
   const prisma = new PrismaClient();
   try {
-    const dispOutcome = await seedDemoUser(prisma, dispatcherSpec);
-    const techOutcome = await seedDemoUser(prisma, technicianSpec);
-    console.log(
-      `Seeded demo users: ${normalizeEmail(dispatcherSpec.email)} (${UserRole.DISPATCHER}: ${dispOutcome}), ${normalizeEmail(technicianSpec.email)} (${UserRole.TECHNICIAN}: ${techOutcome})`,
-    );
+    await seedDemoAccounts(prisma, process.env);
   } finally {
     await prisma.$disconnect();
   }
 }
 
-void main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : 'Seed failed';
-  console.error(message);
-  process.exit(1);
-});
+if (require.main === module) {
+  void main().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : 'Seed failed';
+    console.error(message);
+    process.exit(1);
+  });
+}
