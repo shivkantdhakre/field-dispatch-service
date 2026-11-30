@@ -13,7 +13,10 @@ async function bootstrap(): Promise<void> {
   const corsOrigin = configService.get('CORS_ORIGIN', { infer: true });
 
   app.enableCors({
-    origin: corsOrigin.split(',').map((origin) => origin.trim()),
+    origin: corsOrigin
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
     credentials: true,
   });
 

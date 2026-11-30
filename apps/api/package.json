@@ -13,7 +13,8 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "dotenv -e ../../.env -- prisma validate",
     "prisma:migrate": "dotenv -e ../../.env -- prisma migrate dev",
-    "prisma:deploy": "dotenv -e ../../.env -- prisma migrate deploy"
+    "prisma:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "prisma:status": "dotenv -e ../../.env -- prisma migrate status"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.12",

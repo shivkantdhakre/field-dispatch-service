@@ -32,6 +32,7 @@
     "prisma:generate": "pnpm --filter api prisma:generate",
     "prisma:migrate": "pnpm --filter api prisma:migrate",
     "prisma:deploy": "pnpm --filter api prisma:deploy",
+    "prisma:status": "pnpm --filter api prisma:status",
     "prisma:validate": "pnpm --filter api prisma:validate"
   }
 }
