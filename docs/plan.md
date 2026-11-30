@@ -109,6 +109,14 @@
 - **Session 2.1 estimated time:** ~2 hours
 - **Session 2.1 actual time spent:** _To be filled in by author_
 
+### Issues Discovered
+- NestJS enabled permissive `CORS_ORIGIN` (`credentials: true`), letting browser scripts on the frontend origin call `POST /auth/login` directly and bypass Next.js BFF `HttpOnly` token isolation.
+- `apps/api/test/helpers/test-db.ts` trusted explicit `TEST_DATABASE_URL` without `_test`/production validation and ran `TRUNCATE ... CASCADE` without re-checking `current_database()`.
+- `JobsService` (`update`, `archive`, `restore`) read rows with unlocked `findUnique`, risking lost `scheduleVersion` increments and duplicate transition events under concurrent requests, and blanket-blocked all `COMPLETED` job edits instead of permitting descriptive typo/address fixes.
+- `@nestjs/throttler` stored IP counters in memory only and saw the Next.js BFF egress IP instead of end-user client IPs or per-account attempt rates.
+- `apps/api/prisma/seed.ts` unconditionally re-enabled existing users (`isActive: true`) and could overwrite passwords or execute in production without a guard.
+- `env.config.ts` and `server-env.ts` parsed `JWT_ACCESS_TTL` differently (`900s` silent fallback on web), and `AllExceptionsFilter` risked logging raw exception messages/URLs/tokens.
+
 ### Hardening & Corrections Implemented
 - **CORS Removal & BFF Isolation (`apps/api/src/main.ts`, `apps/api/test/helpers/create-test-app.ts`):** Removed `app.enableCors(...)` and `CORS_ORIGIN`, disabled `x-powered-by`, and blocked browser cross-origin API calls so JWTs stay confined behind Next.js BFF route handlers.
 - **Test DB Safety Guardrails (`apps/api/test/helpers/test-db.ts`):** Enforced `_test` DB name suffix, blocked `NODE_ENV=production` and production-like hosts/DB keywords, added derived `_test` fallback when `TEST_DATABASE_URL` is unset, and verified live `SELECT current_database()` immediately before `TRUNCATE`.
@@ -121,3 +129,9 @@
 - **Jest Unit & PostgreSQL Integration/Concurrency Suite (`pnpm test`):** 6 suites, 38 tests passed (`env.config.spec.ts`, `all-exceptions.filter.spec.ts`, `test-db-safety.spec.ts`, `seed-safety.e2e-spec.ts`, `auth-rbac-jobs.e2e-spec.ts`, `session2-hardening.e2e-spec.ts`) covering CORS omission, `LoginRateLimitGuard` / cross-instance PostgreSQL throttling, `FOR UPDATE` serialization, `expectedUpdatedAt` conflicts, `COMPLETED` job edits, seed guardrails, test-DB guardrails, and sanitised error logging.
 - **Live Next.js BFF + NestJS Runtime (`next start` + `apps/api/dist/main.js` against `field_service_dispatch_test`):** Verified zero `Access-Control-Allow-Origin` headers on `OPTIONS`/`GET`, unauthenticated `/jobs` redirect (`307 -> /login`), `/api/unknown` `404`, cross-origin `POST`/`PATCH` CSRF rejection (`403`), `HttpOnly`/`SameSite=Lax`/`Path=/`/`Secure` cookie without `accessToken` in JSON (`no-store`), `COMPLETED` job descriptive `PATCH` (`200`) and schedule `PATCH` (`409`), logout (`204`), and forged `X-Forwarded-For` `429` throttling with `Retry-After`.
 - **Workspace & DB Checks:** `pnpm prisma:validate`, `pnpm prisma:deploy`, `pnpm prisma:generate`, `prisma migrate diff` (empty), `pnpm prisma:seed` (idempotent twice), `pnpm typecheck`, `pnpm lint`, and `pnpm build` all passed cleanly.
+
+### Remaining Limitations
+- **`apps/web` unit test runner:** Frontend BFF helpers (`server-env.ts`, `rate-limit-bff.ts`, `bff.ts`) do not have a standalone frontend unit test runner; BFF validation, cookies, CSRF, completed-job patching, and rate limiting were verified via `tsc --noEmit`, `eslint .`, `next build`, and live Node HTTP requests against `next start`, without an automated headless browser (Playwright/Chromium) UI run in Session 2.1.
+- **Stateless JWT revocation:** Short-lived JWTs (`15m` default) validate `user.isActive` against PostgreSQL per request, but explicit per-token revocation on logout (`POST /auth/logout` clears the browser cookie only) remains unimplemented.
+- **BFF IP limiter scope:** `rate-limit-bff.ts` is per-instance in memory; durable cross-instance throttling lives in PostgreSQL `login_rate_limits` on the NestJS API, and Vercel->Render client-IP accuracy relies on `TRUST_PROXY_HOPS` / platform headers + `BFF_CLIENT_IP_SECRET` in deployed hosting.
+- **Session 3–6 scope:** Technician scheduling, 10-step assignment locking, status lifecycle transitions, parts recording, timeline UI, dashboard metrics, bulk assign, CSV export, and late alerts remain deferred to Sessions 3–6.
