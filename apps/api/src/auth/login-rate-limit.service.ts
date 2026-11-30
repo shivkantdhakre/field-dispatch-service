@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppEnvConfig } from '../common/config/env.config';
@@ -15,6 +15,10 @@ export interface RateLimitConsumeResult {
 export const LOGIN_RATE_LIMIT_MAX = 5;
 export const LOGIN_RATE_LIMIT_WINDOW_MS = 60_000;
 
+// Ephemeral fallback for non-production environments when LOGIN_RATE_LIMIT_HMAC_SECRET
+// is omitted; never falls back to JWT_ACCESS_SECRET or BFF_CLIENT_IP_SECRET.
+const NON_PROD_EPHEMERAL_HMAC_SECRET = randomBytes(32).toString('hex');
+
 @Injectable()
 export class LoginRateLimitService {
   private readonly hmacSecret: string;
@@ -23,7 +27,19 @@ export class LoginRateLimitService {
     private readonly prisma: PrismaService,
     configService: ConfigService<AppEnvConfig, true>,
   ) {
-    this.hmacSecret = configService.get('JWT_ACCESS_SECRET', { infer: true });
+    const dedicatedSecret = configService.get('LOGIN_RATE_LIMIT_HMAC_SECRET', {
+      infer: true,
+    });
+    const isProd =
+      (process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+
+    if (!dedicatedSecret && isProd) {
+      throw new Error(
+        'LOGIN_RATE_LIMIT_HMAC_SECRET must be explicitly configured in production',
+      );
+    }
+
+    this.hmacSecret = dedicatedSecret || NON_PROD_EPHEMERAL_HMAC_SECRET;
   }
 
   hashKey(rawKey: string): string {

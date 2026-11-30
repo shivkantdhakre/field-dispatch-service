@@ -112,8 +112,12 @@ export class LoginRateLimitGuard implements CanActivate {
       .update(`${timestamp}:${clientIp}`)
       .digest('hex');
 
-    const providedBuf = Buffer.from(signature, 'utf8');
-    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (!/^[0-9a-f]{64}$/i.test(signature)) {
+      return null;
+    }
+
+    const providedBuf = Buffer.from(signature.toLowerCase(), 'hex');
+    const expectedBuf = Buffer.from(expectedSig, 'hex');
     if (
       providedBuf.length !== expectedBuf.length ||
       !timingSafeEqual(providedBuf, expectedBuf)
