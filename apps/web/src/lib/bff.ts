@@ -1,8 +1,10 @@
+import { createHmac } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   getAppOrigin,
   getBackendApiUrl,
+  getBffClientIpSecret,
   getJwtCookieMaxAgeSeconds,
 } from './server-env';
 
@@ -62,15 +64,37 @@ export function verifySameOriginRequest(
   );
 }
 
+export function buildSignedClientIpHeaders(
+  clientIp: string,
+): Record<string, string> {
+  const secret = getBffClientIpSecret();
+  if (!secret) {
+    return {};
+  }
+
+  const timestamp = String(Date.now());
+  const signature = createHmac('sha256', secret)
+    .update(`${timestamp}:${clientIp}`)
+    .digest('hex');
+
+  return {
+    'x-bff-client-ip': clientIp,
+    'x-bff-timestamp': timestamp,
+    'x-bff-signature': signature,
+  };
+}
+
 export async function forwardJsonToBackend(options: {
   path: string;
   method: 'GET' | 'POST' | 'PATCH';
   body?: unknown;
   requireAuth?: boolean;
+  extraHeaders?: Record<string, string>;
 }): Promise<{
   ok: boolean;
   status: number;
   data: unknown;
+  retryAfter?: string | null;
 }> {
   const cookieStore = await cookies();
   const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
@@ -85,6 +109,7 @@ export async function forwardJsonToBackend(options: {
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...options.extraHeaders,
   };
 
   if (token) {
@@ -103,8 +128,10 @@ export async function forwardJsonToBackend(options: {
       cache: 'no-store',
     });
 
+    const retryAfter = response.headers.get('retry-after');
+
     if (response.status === 204) {
-      return { ok: response.ok, status: response.status, data: null };
+      return { ok: response.ok, status: response.status, data: null, retryAfter };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -116,6 +143,7 @@ export async function forwardJsonToBackend(options: {
       ok: response.ok,
       status: response.status,
       data: parsed,
+      retryAfter,
     };
   } catch {
     return {
@@ -129,9 +157,16 @@ export async function forwardJsonToBackend(options: {
   }
 }
 
-export function noStoreJson(data: unknown, status = 200): NextResponse {
+export function noStoreJson(
+  data: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): NextResponse {
   return NextResponse.json(data, {
     status,
-    headers: { 'Cache-Control': 'no-store' },
+    headers: {
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
   });
 }

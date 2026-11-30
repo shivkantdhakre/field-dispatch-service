@@ -6,6 +6,8 @@ import type { AppEnvConfig } from '../common/config/env.config';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { LoginRateLimitGuard } from './guards/login-rate-limit.guard';
+import { LoginRateLimitService } from './login-rate-limit.service';
 import { JWT_AUDIENCE, JWT_ISSUER, JwtStrategy } from './strategies/jwt.strategy';
 
 @Module({
@@ -28,7 +30,12 @@ import { JWT_AUDIENCE, JWT_ISSUER, JwtStrategy } from './strategies/jwt.strategy
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
-  exports: [AuthService, JwtModule],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    LoginRateLimitService,
+    LoginRateLimitGuard,
+  ],
+  exports: [AuthService, JwtModule, LoginRateLimitService],
 })
 export class AuthModule {}

@@ -164,3 +164,13 @@ model LateAlertDismissal {
   @@index([dismissedById])
   @@map("late_alert_dismissals")
 }
+
+model LoginRateLimit {
+  keyHash         String   @id @map("key_hash") @db.VarChar(64)
+  windowStartedAt DateTime @map("window_started_at") @db.Timestamptz(6)
+  attemptCount    Int      @map("attempt_count")
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@index([expiresAt])
+  @@map("login_rate_limits")
+}
