@@ -9,6 +9,8 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './helpers/create-test-app';
 import {
   prepareIsolatedTestDatabase,
+  queryAndVerifyLiveTestDatabaseIdentity,
+  resolveSafeTestDatabaseUrl,
   truncateAllTables,
 } from './helpers/test-db';
 
@@ -481,6 +483,176 @@ describe('Session 2.1 Hardening: CORS, Concurrency, Completed Edits & Shared Rat
 
       const deletedCount = await rateLimitService.cleanupExpired(new Date());
       expect(deletedCount).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('5. Trusted Proxy, Rate-Limit Key Separation & Least-Privilege Live DB Identity', () => {
+    beforeEach(async () => {
+      await prisma.loginRateLimit.deleteMany();
+    });
+
+    it('uses LOGIN_RATE_LIMIT_HMAC_SECRET separately from JWT_ACCESS_SECRET and BFF_CLIENT_IP_SECRET', () => {
+      const rateLimitSecret = process.env.LOGIN_RATE_LIMIT_HMAC_SECRET;
+      const jwtSecret = process.env.JWT_ACCESS_SECRET;
+      const bffSecret = process.env.BFF_CLIENT_IP_SECRET;
+
+      if (!rateLimitSecret || !jwtSecret || !bffSecret) {
+        throw new Error('Test .env must define all three distinct secrets');
+      }
+
+      const rawKey = 'ip:203.0.113.25';
+      const serviceHash = rateLimitService.hashKey(rawKey);
+      const expectedDedicatedHash = createHmac('sha256', rateLimitSecret)
+        .update(rawKey)
+        .digest('hex');
+      const jwtHash = createHmac('sha256', jwtSecret).update(rawKey).digest('hex');
+      const bffHash = createHmac('sha256', bffSecret).update(rawKey).digest('hex');
+
+      expect(serviceHash).toBe(expectedDedicatedHash);
+      expect(serviceHash).not.toBe(jwtHash);
+      expect(serviceHash).not.toBe(bffHash);
+    });
+
+    it('rejects expired timestamps, invalid client IP syntax, and forged signatures on BFF headers', async () => {
+      const bffSecret = process.env.BFF_CLIENT_IP_SECRET;
+      if (!bffSecret) {
+        throw new Error('BFF_CLIENT_IP_SECRET must be set');
+      }
+
+      // 1. Expired timestamp + invalid syntax EVEN WITH valid HMAC fall back to socket IP
+      const expiredTs = String(Date.now() - 120_000);
+      const expiredSig = createHmac('sha256', bffSecret)
+        .update(`${expiredTs}:10.20.0.1`)
+        .digest('hex');
+
+      const badIpTs = String(Date.now());
+      const badIpSig = createHmac('sha256', bffSecret)
+        .update(`${badIpTs}:not-a-valid-ip`)
+        .digest('hex');
+
+      // Exhaust the 5-attempt direct socket IP bucket across expired / invalid / forged attempts
+      await request(server1)
+        .post('/auth/login')
+        .set({
+          'x-bff-client-ip': '10.20.0.1',
+          'x-bff-timestamp': expiredTs,
+          'x-bff-signature': expiredSig,
+        })
+        .send({ email: 'u1@test.local', password: 'WrongPassword!' })
+        .expect(401);
+
+      await request(server1)
+        .post('/auth/login')
+        .set({
+          'x-bff-client-ip': 'not-a-valid-ip',
+          'x-bff-timestamp': badIpTs,
+          'x-bff-signature': badIpSig,
+        })
+        .send({ email: 'u2@test.local', password: 'WrongPassword!' })
+        .expect(401);
+
+      for (let i = 3; i <= 5; i++) {
+        await request(server1)
+          .post('/auth/login')
+          .set('x-forwarded-for', `192.0.2.${i}`)
+          .send({ email: `u${i}@test.local`, password: 'WrongPassword!' })
+          .expect(401);
+      }
+
+      await request(server1)
+        .post('/auth/login')
+        .send({ email: 'u6@test.local', password: 'WrongPassword!' })
+        .expect(429);
+
+      // Meanwhile a validly signed BFF header still uses its verified IP and ignores X-Forwarded-For
+      const validSignedHeaders = signBffClientIp('10.20.0.99', bffSecret);
+      await request(server1)
+        .post('/auth/login')
+        .set({
+          ...validSignedHeaders,
+          'x-forwarded-for': '203.0.113.250',
+        })
+        .send({ email: secondEmail, password: secondPassword })
+        .expect(200);
+    });
+
+    it('honors configured TRUST_PROXY_HOPS right-to-left without trusting arbitrary prepended IPs', async () => {
+      const proxyApp = await createTestApp({ trustProxyHops: 1 });
+      try {
+        const proxyServer = proxyApp.getHttpServer() as App;
+
+        // With TRUST_PROXY_HOPS=1, X-Forwarded-For: <spoofed-left>, <proxy-appended-right>
+        // resolves to the right-most hop (198.51.100.42), NOT 9.9.9.9.
+        for (let i = 1; i <= 5; i++) {
+          await request(proxyServer)
+            .post('/auth/login')
+            .set('X-Forwarded-For', `9.9.9.${i}, 198.51.100.42`)
+            .send({ email: `proxy${i}@test.local`, password: 'WrongPassword!' })
+            .expect(401);
+        }
+
+        // 6th attempt from 198.51.100.42 is throttled (429) even with different left IP
+        await request(proxyServer)
+          .post('/auth/login')
+          .set('X-Forwarded-For', '8.8.8.8, 198.51.100.42')
+          .send({ email: 'proxy6@test.local', password: 'WrongPassword!' })
+          .expect(429);
+
+        // Different real right-most IP (198.51.100.43) with same spoofed left IP (9.9.9.1) succeeds (401 auth failure, not 429)
+        await request(proxyServer)
+          .post('/auth/login')
+          .set('X-Forwarded-For', '9.9.9.1, 198.51.100.43')
+          .send({ email: 'proxy7@test.local', password: 'WrongPassword!' })
+          .expect(401);
+      } finally {
+        await proxyApp.close();
+      }
+    });
+
+    it('honors configured TRUST_PROXY_CIDRS including ::ffff:-mapped loopback socket addresses', async () => {
+      const cidrApp = await createTestApp({
+        trustProxyCidrs: ['127.0.0.1', '::1'],
+      });
+      try {
+        const cidrServer = cidrApp.getHttpServer() as App;
+
+        for (let i = 1; i <= 5; i++) {
+          await request(cidrServer)
+            .post('/auth/login')
+            .set('X-Forwarded-For', '198.51.100.88')
+            .send({ email: `cidr${i}@test.local`, password: 'WrongPassword!' })
+            .expect(401);
+        }
+
+        await request(cidrServer)
+          .post('/auth/login')
+          .set('X-Forwarded-For', '198.51.100.88')
+          .send({ email: 'cidr6@test.local', password: 'WrongPassword!' })
+          .expect(429);
+
+        await request(cidrServer)
+          .post('/auth/login')
+          .set('X-Forwarded-For', '198.51.100.89')
+          .send({ email: 'cidr7@test.local', password: 'WrongPassword!' })
+          .expect(401);
+      } finally {
+        await cidrApp.close();
+      }
+    });
+
+    it('verifies live connected PostgreSQL test role is non-superuser and isolated from development DB', async () => {
+      const target = resolveSafeTestDatabaseUrl();
+      const identity = await queryAndVerifyLiveTestDatabaseIdentity(
+        prisma,
+        target,
+      );
+
+      expect(identity.currentDatabase).toBe(target.databaseName);
+      expect(identity.currentDatabase.endsWith('_test')).toBe(true);
+      expect(identity.isSuperuser).toBe(false);
+      expect(identity.canCreateDb).toBe(false);
+      expect(identity.canCreateRole).toBe(false);
+      expect(identity.isInRecovery).toBe(false);
     });
   });
 });
