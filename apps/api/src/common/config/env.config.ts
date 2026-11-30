@@ -3,7 +3,21 @@ export interface AppEnvConfig {
   CORS_ORIGIN: string;
   DATABASE_URL: string;
   APP_TIMEZONE: string;
+  JWT_ACCESS_SECRET: string;
+  JWT_ACCESS_TTL: string;
+  JWT_ACCESS_TTL_SECONDS: number;
+  APP_ORIGIN: string;
 }
+
+const INSECURE_SECRET_PATTERNS = [
+  'change_me',
+  'changeme',
+  'replace_with',
+  'your_secret',
+  'your-secret',
+  'default_secret',
+  'supersecret',
+];
 
 function isValidTimeZone(timeZone: string): boolean {
   try {
@@ -12,6 +26,36 @@ function isValidTimeZone(timeZone: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function parseDurationToSeconds(rawTtl: string): number {
+  const trimmed = rawTtl.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (seconds > 0 && seconds <= 86400) {
+      return seconds;
+    }
+    throw new Error('JWT_ACCESS_TTL seconds must be between 1 and 86400');
+  }
+
+  const match = trimmed.match(/^(\d+)([smhd])$/);
+  if (!match) {
+    throw new Error(
+      'JWT_ACCESS_TTL must be an integer number of seconds or a duration like 15m, 900s, 1h',
+    );
+  }
+
+  const amount = Number(match[1]);
+  const unit = match[2];
+  const multiplier =
+    unit === 's' ? 1 : unit === 'm' ? 60 : unit === 'h' ? 3600 : 86400;
+  const totalSeconds = amount * multiplier;
+
+  if (totalSeconds <= 0 || totalSeconds > 86400) {
+    throw new Error('JWT_ACCESS_TTL must resolve between 1s and 24h');
+  }
+
+  return totalSeconds;
 }
 
 export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
@@ -52,10 +96,47 @@ export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
     );
   }
 
+  const jwtSecret =
+    typeof config.JWT_ACCESS_SECRET === 'string'
+      ? config.JWT_ACCESS_SECRET.trim()
+      : '';
+
+  if (jwtSecret.length < 32) {
+    throw new Error(
+      'JWT_ACCESS_SECRET must be configured and at least 32 characters long',
+    );
+  }
+
+  const lowerSecret = jwtSecret.toLowerCase();
+  if (
+    INSECURE_SECRET_PATTERNS.some((pattern) => lowerSecret.includes(pattern))
+  ) {
+    throw new Error(
+      'JWT_ACCESS_SECRET appears to be a placeholder value; configure a strong random secret',
+    );
+  }
+
+  const jwtTtl =
+    typeof config.JWT_ACCESS_TTL === 'string' &&
+    config.JWT_ACCESS_TTL.trim() !== ''
+      ? config.JWT_ACCESS_TTL.trim()
+      : '15m';
+
+  const jwtTtlSeconds = parseDurationToSeconds(jwtTtl);
+
+  const appOrigin =
+    typeof config.APP_ORIGIN === 'string' && config.APP_ORIGIN.trim() !== ''
+      ? config.APP_ORIGIN.trim()
+      : 'http://localhost:3000';
+
   return {
     API_PORT: parsedPort,
     CORS_ORIGIN: corsOrigin,
     DATABASE_URL: databaseUrl,
     APP_TIMEZONE: appTimezone,
+    JWT_ACCESS_SECRET: jwtSecret,
+    JWT_ACCESS_TTL: jwtTtl,
+    JWT_ACCESS_TTL_SECONDS: jwtTtlSeconds,
+    APP_ORIGIN: appOrigin,
   };
 }

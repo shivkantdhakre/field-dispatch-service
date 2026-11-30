@@ -26,6 +26,7 @@
     "build:web": "pnpm --filter web build",
     "lint": "pnpm --filter api lint && pnpm --filter web lint",
     "typecheck": "pnpm --filter api typecheck && pnpm --filter web typecheck",
+    "test": "pnpm --filter api test",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f postgres",
@@ -33,6 +34,7 @@
     "prisma:migrate": "pnpm --filter api prisma:migrate",
     "prisma:deploy": "pnpm --filter api prisma:deploy",
     "prisma:status": "pnpm --filter api prisma:status",
-    "prisma:validate": "pnpm --filter api prisma:validate"
+    "prisma:validate": "pnpm --filter api prisma:validate",
+    "prisma:seed": "pnpm --filter api prisma:seed"
   }
 }
