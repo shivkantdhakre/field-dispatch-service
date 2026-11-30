@@ -16,6 +16,13 @@ export interface ActiveUserRecord extends SafeUser {
   isActive: boolean;
 }
 
+export interface ActiveTechnicianSummary {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+}
+
 @Injectable()
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
@@ -49,6 +56,22 @@ export class UsersService {
         name: true,
         email: true,
         role: true,
+        isActive: true,
+      },
+    });
+  }
+
+  async listActiveTechnicians(): Promise<ActiveTechnicianSummary[]> {
+    return this.prisma.user.findMany({
+      where: {
+        role: UserRole.TECHNICIAN,
+        isActive: true,
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        email: true,
         isActive: true,
       },
     });
