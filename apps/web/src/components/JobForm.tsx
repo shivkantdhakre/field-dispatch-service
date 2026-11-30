@@ -49,6 +49,9 @@ export function JobForm({
     initialJob ? String(initialJob.estimatedDurationMinutes) : '60',
   );
 
+  const isCompletedEdit =
+    mode === 'edit' && initialJob?.status === 'COMPLETED';
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -68,24 +71,21 @@ export function JobForm({
       setErrorMessage('Work description is required.');
       return;
     }
-    if (!scheduledDate || !startTime) {
+    if (!isCompletedEdit && (!scheduledDate || !startTime)) {
       setErrorMessage('Scheduled date and start time are required.');
       return;
     }
 
     const duration = Number(estimatedDurationMinutes);
-    if (!Number.isInteger(duration) || duration < 1 || duration > 1440) {
+    if (
+      !isCompletedEdit &&
+      (!Number.isInteger(duration) || duration < 1 || duration > 1440)
+    ) {
       setErrorMessage(
         'Estimated duration must be a whole number between 1 and 1440 minutes.',
       );
       return;
     }
-
-    const scheduledStartAt = buildIsoDateTimeInBusinessTz(
-      scheduledDate,
-      startTime,
-      businessTimezone,
-    );
 
     setIsSubmitting(true);
     try {
@@ -93,17 +93,30 @@ export function JobForm({
         mode === 'create' ? '/api/jobs' : `/api/jobs/${initialJob?.id}`;
       const method = mode === 'create' ? 'POST' : 'PATCH';
 
+      const payload: Record<string, unknown> = {
+        customerName: customerName.trim(),
+        siteAddress: siteAddress.trim(),
+        description: description.trim(),
+        priority,
+      };
+
+      if (!isCompletedEdit) {
+        payload.scheduledStartAt = buildIsoDateTimeInBusinessTz(
+          scheduledDate,
+          startTime,
+          businessTimezone,
+        );
+        payload.estimatedDurationMinutes = duration;
+      }
+
+      if (mode === 'edit' && initialJob?.updatedAt) {
+        payload.expectedUpdatedAt = initialJob.updatedAt;
+      }
+
       const response = await fetch(endpoint, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName: customerName.trim(),
-          siteAddress: siteAddress.trim(),
-          description: description.trim(),
-          priority,
-          scheduledStartAt,
-          estimatedDurationMinutes: duration,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
@@ -242,8 +255,8 @@ export function JobForm({
             required
             value={scheduledDate}
             onChange={(e) => setScheduledDate(e.target.value)}
-            disabled={isSubmitting}
-            className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+            disabled={isSubmitting || isCompletedEdit}
+            className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20 disabled:bg-slate-100 disabled:text-slate-500"
           />
         </div>
 
@@ -261,8 +274,8 @@ export function JobForm({
             required
             value={startTime}
             onChange={(e) => setStartTime(e.target.value)}
-            disabled={isSubmitting}
-            className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+            disabled={isSubmitting || isCompletedEdit}
+            className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20 disabled:bg-slate-100 disabled:text-slate-500"
           />
         </div>
 
@@ -282,8 +295,8 @@ export function JobForm({
             required
             value={estimatedDurationMinutes}
             onChange={(e) => setEstimatedDurationMinutes(e.target.value)}
-            disabled={isSubmitting}
-            className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+            disabled={isSubmitting || isCompletedEdit}
+            className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20 disabled:bg-slate-100 disabled:text-slate-500"
           />
         </div>
       </div>

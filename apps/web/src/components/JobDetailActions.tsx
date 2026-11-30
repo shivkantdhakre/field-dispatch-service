@@ -21,7 +21,7 @@ export function JobDetailActions({
   }
 
   const isArchived = job.archivedAt !== null;
-  const canEdit = !isArchived && job.status !== 'COMPLETED';
+  const canEdit = !isArchived;
 
   async function handleAction(action: 'archive' | 'restore') {
     setErrorMessage(null);

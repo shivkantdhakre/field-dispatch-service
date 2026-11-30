@@ -51,16 +51,14 @@ export default async function EditJobPage({
 
   const job = result.data as JobRecord;
 
-  if (job.archivedAt !== null || job.status === 'COMPLETED') {
+  if (job.archivedAt !== null) {
     return (
       <div className="mx-auto max-w-2xl rounded-xl border border-amber-200 bg-amber-50 p-8 shadow-sm">
         <h1 className="text-xl font-bold text-amber-900">
           Job Cannot Be Edited
         </h1>
         <p className="mt-2 text-sm text-amber-800">
-          {job.archivedAt !== null
-            ? 'Archived jobs must be restored before editing.'
-            : 'Completed jobs cannot be edited.'}
+          Archived jobs must be restored before editing.
         </p>
         <Link
           href={`/jobs/${job.id}`}
@@ -79,8 +77,9 @@ export default async function EditJobPage({
           Edit Service Job
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Updating scheduled date, start time, or duration increments the
-          schedule version.
+          {job.status === 'COMPLETED'
+            ? 'Completed jobs allow descriptive corrections only; scheduled window and execution fields are locked.'
+            : 'Updating scheduled date, start time, or duration increments the schedule version.'}
         </p>
       </div>
 

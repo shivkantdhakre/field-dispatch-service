@@ -61,4 +61,11 @@ export class UpdateJobDto {
   @Min(1)
   @Max(1440)
   estimatedDurationMinutes?: number;
+
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  @Matches(ISO_DATETIME_WITH_TIME_PATTERN, {
+    message: 'expectedUpdatedAt must be an ISO-8601 date-time string',
+  })
+  expectedUpdatedAt?: string;
 }

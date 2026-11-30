@@ -192,8 +192,7 @@ export function JobsListClient({
                 {jobs.map((job) => {
                   const isBusy = busyJobId === job.id;
                   const isArchived = job.archivedAt !== null;
-                  const canEdit =
-                    isDispatcher && !isArchived && job.status !== 'COMPLETED';
+                  const canEdit = isDispatcher && !isArchived;
 
                   return (
                     <tr

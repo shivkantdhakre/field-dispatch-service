@@ -22,6 +22,10 @@ import type {
 import type { ListJobsQueryDto } from './dto/list-jobs-query.dto';
 import type { UpdateJobDto } from './dto/update-job.dto';
 
+const JOB_MUTATION_TX_OPTIONS = {
+  timeout: 10_000,
+} as const;
+
 const JOB_RESPONSE_INCLUDE = {
   createdBy: {
     select: {
@@ -96,7 +100,7 @@ export class JobsService {
       });
 
       return job;
-    });
+    }, JOB_MUTATION_TX_OPTIONS);
 
     return this.toResponseDto(created);
   }
@@ -208,10 +212,21 @@ export class JobsService {
         ? this.parseIsoDateOrThrow(dto.scheduledStartAt, 'scheduledStartAt')
         : undefined;
 
+    const expectedUpdatedAt =
+      dto.expectedUpdatedAt !== undefined
+        ? this.parseIsoDateOrThrow(dto.expectedUpdatedAt, 'expectedUpdatedAt')
+        : undefined;
+
     const updated = await this.prisma.$transaction(async (tx) => {
-      // Session 3 scheduling extension point:
-      // Lock the job row and any actively assigned technicians (in sorted UUID order)
-      // before checking half-open interval conflicts when schedule fields change.
+      // Session 3 scheduling extension contract:
+      // 1. Lock affected job rows in sorted UUID order (FOR UPDATE).
+      // 2. Lock affected technician user rows in sorted UUID order (FOR UPDATE).
+      // 3. Validate active assignments and overlapping job windows.
+      // 4. Mutate assignments or schedule.
+      // 5. Record immutable JobEvent history.
+      // 6. Commit transaction.
+      await this.lockJobRowForUpdate(tx, id);
+
       const existing = await tx.job.findUnique({
         where: { id },
         include: JOB_RESPONSE_INCLUDE,
@@ -221,13 +236,28 @@ export class JobsService {
         throw new NotFoundException('Job not found');
       }
 
-      if (existing.status === JobStatus.COMPLETED) {
-        throw new ConflictException('Completed jobs cannot be edited');
+      if (
+        expectedUpdatedAt !== undefined &&
+        expectedUpdatedAt.getTime() !== existing.updatedAt.getTime()
+      ) {
+        throw new ConflictException(
+          'Job was modified concurrently. Refresh and retry your edit.',
+        );
       }
 
       if (existing.archivedAt !== null) {
         throw new ConflictException(
           'Archived jobs must be restored before editing',
+        );
+      }
+
+      if (
+        existing.status === JobStatus.COMPLETED &&
+        (dto.scheduledStartAt !== undefined ||
+          dto.estimatedDurationMinutes !== undefined)
+      ) {
+        throw new ConflictException(
+          'Scheduled start time and estimated duration cannot be modified on a completed job',
         );
       }
 
@@ -342,13 +372,15 @@ export class JobsService {
       });
 
       return saved;
-    });
+    }, JOB_MUTATION_TX_OPTIONS);
 
     return this.toResponseDto(updated);
   }
 
   async archive(id: string, actor: SafeUser): Promise<JobResponseDto> {
     const archived = await this.prisma.$transaction(async (tx) => {
+      await this.lockJobRowForUpdate(tx, id);
+
       const existing = await tx.job.findUnique({
         where: { id },
         select: { id: true, archivedAt: true },
@@ -382,13 +414,15 @@ export class JobsService {
       });
 
       return saved;
-    });
+    }, JOB_MUTATION_TX_OPTIONS);
 
     return this.toResponseDto(archived);
   }
 
   async restore(id: string, actor: SafeUser): Promise<JobResponseDto> {
     const restored = await this.prisma.$transaction(async (tx) => {
+      await this.lockJobRowForUpdate(tx, id);
+
       const existing = await tx.job.findUnique({
         where: { id },
         select: { id: true, archivedAt: true },
@@ -420,9 +454,22 @@ export class JobsService {
       });
 
       return saved;
-    });
+    }, JOB_MUTATION_TX_OPTIONS);
 
     return this.toResponseDto(restored);
+  }
+
+  private async lockJobRowForUpdate(
+    tx: Prisma.TransactionClient,
+    jobId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "jobs" WHERE "id" = ${jobId}::uuid FOR UPDATE
+    `;
+
+    if (rows.length === 0) {
+      throw new NotFoundException('Job not found');
+    }
   }
 
   private parseIsoDateOrThrow(raw: string, fieldName: string): Date {
