@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1 and 2. No implemented decision has been reversed; if a decision is changed in a later session, a `**Later reversed:**` note will be appended to that entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, and 2.1. Earlier entries remain intact; where Session 2.1 replaced or tightened a Session 2 implementation detail, a `**Later updated (Session 2.1):**` note is appended alongside the new decision entry.
 
 ---
 
@@ -89,6 +89,7 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** `argon2` (`argon2.argon2id`) for password hashing (verified reliable on Windows Node 22) and env-driven idempotent seeding (`prisma/seed.ts`) with zero public registration endpoints/screens.
 - **Rejected:** `bcrypt` (chosen as fallback only if `argon2` failed native installation) and self-service `/register`.
 - **Why:** Argon2id provides memory-hard resistance against GPU cracking, and a closed workforce dispatch tool should only provision accounts through controlled administration/seeding.
+- **Later updated (Session 2.1):** Hardened `seed.ts` to refuse execution in `NODE_ENV=production` unless `ALLOW_PRODUCTION_SEED=true`, skip inactive accounts without reactivating them, leave existing active users/passwords untouched (updating missing roles only via erroring on conflict), and never log credentials (Decision 18).
 
 ---
 
@@ -97,6 +98,7 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Global `APP_GUARD` (`JwtAuthGuard` + `RolesGuard`) requiring explicit `@Public()` on `/health` and `/auth/login`, plus `@nestjs/throttler` (`5 req/min per IP`) on `POST /auth/login`.
 - **Rejected:** Opt-in `@UseGuards(JwtAuthGuard)` per controller, or introducing Redis for distributed throttling.
 - **Why:** Fail-closed guard registration prevents new endpoints from accidentally becoming public, and in-memory throttling protects login without Redis overhead (accepting that multi-instance deployments would not share counters).
+- **Later updated (Session 2.1):** Removed `@nestjs/throttler` on `POST /auth/login` and replaced it with PostgreSQL-backed `LoginRateLimitGuard` / `LoginRateLimitService` (`login_rate_limits`), HMAC-signed trusted BFF client-IP forwarding (`BFF_CLIENT_IP_SECRET`), and a Next.js BFF per-instance pre-check so multi-instance throttling works without Redis (Decision 16).
 
 ---
 
@@ -113,3 +115,43 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Validate `APP_TIMEZONE=Asia/Kolkata` at startup with UTC `TIMESTAMPTZ` storage; revert `ASSIGNED -> UNASSIGNED` on last-tech removal while rejecting `EN_ROUTE`/`ON_SITE` last-tech removal until replaced; map `${POSTGRES_PORT:-5432}:5432` (locally `5433` due to host PG on `5432`).
 - **Rejected:** Browser-local timezone assumptions, reverting active `EN_ROUTE`/`ON_SITE` jobs to `UNASSIGNED`, or hardcoding port `5432`.
 - **Why:** Guarantees consistent regional daily schedules, prevents stranding active field dispatches, and keeps local Compose non-conflicting.
+
+---
+
+## Decision 15 — Disable Browser CORS on NestJS in Favor of Strict BFF Boundary
+
+- **Chose:** Remove `app.enableCors(...)` from `apps/api/src/main.ts` and `CORS_ORIGIN` from env config, emitting zero `Access-Control-Allow-Origin` headers from NestJS (`x-powered-by` also disabled).
+- **Rejected:** Enabling `Access-Control-Allow-Origin: APP_ORIGIN` + `credentials: true` directly on NestJS.
+- **Why:** Because browser JS executes all app calls through same-origin Next.js BFF route handlers (`/api/*`) without holding JWTs, disabling browser CORS prevents frontend JS from calling NestJS directly and bypassing `HttpOnly` token isolation.
+
+---
+
+## Decision 16 — PostgreSQL Login Rate Limiting (`login_rate_limits`) & Signed BFF Client IP Forwarding
+
+- **Chose:** Additive PostgreSQL table `login_rate_limits` with single-statement atomic `INSERT ... ON CONFLICT DO UPDATE`, HMAC-SHA256-hashed `ip:<clientIp>` and `acct:<normalizedEmail>` buckets (`5 req / 60s`), `BFF_CLIENT_IP_SECRET` (`HMAC-SHA256` signed `x-bff-client-ip` + `x-bff-timestamp` with 30s skew limit) from Next.js BFF, ignoring spoofable `X-Forwarded-For` unless `TRUST_PROXY_HOPS` is configured, paired with an in-memory BFF per-instance IP pre-check (`rate-limit-bff.ts`).
+- **Rejected:** Introducing Redis solely for login throttling, or trusting raw `X-Forwarded-For` headers directly on NestJS.
+- **Why:** Shares IP and per-account throttle state atomically across scaled API replicas using existing PostgreSQL infrastructure while blocking both raw `X-Forwarded-For` spoofing and credential stuffing across rotating proxies.
+
+---
+
+## Decision 17 — Serialized Job Row Locking (`FOR UPDATE`), `expectedUpdatedAt` & Completed-Job Descriptive Editing
+
+- **Chose:** Acquire row-level `SELECT "id" FROM "jobs" WHERE "id" = $1::uuid FOR UPDATE` inside `prisma.$transaction({ timeout: 10000 })` on `update`, `archive`, and `restore`, support optional `expectedUpdatedAt` optimistic concurrency validation (`409`), and permit descriptive corrections (`customerName`, `siteAddress`, `description`, `priority`) on non-archived `COMPLETED` jobs while returning `409` on schedule changes and `400` on execution fields.
+- **Rejected:** Read-then-write updates without row locks, silent last-write-wins overwrites when stale `expectedUpdatedAt` is sent, or freezing all typo/address corrections after completion.
+- **Why:** Prevents lost updates and stale audit events under concurrent mutations, gives UI forms optimistic conflict detection, and reflects real field operations where customer notes/addresses are corrected without mutating historical schedules or completion records.
+
+---
+
+## Decision 18 — Database-Target Safety Guardrails for Isolated Tests and Demo Seeding
+
+- **Chose:** Require `_test` DB names in `test/helpers/test-db.ts` (falling back to derived `_test` when `TEST_DATABASE_URL` is omitted), refuse `NODE_ENV=production` and production-like hosts/DB names, verify `SELECT current_database()` ends with `_test` immediately prior to `TRUNCATE`, and restrict `seed.ts` so it blocks production unless `ALLOW_PRODUCTION_SEED=true`, skips `isActive: false` users, never overwrites existing active users, and never logs passwords.
+- **Rejected:** Running destructive `TRUNCATE` blindly against `DATABASE_URL` or silently overwriting/reactivating existing user rows during seeding.
+- **Why:** Eliminates accidental data loss in development or deployed databases during local testing and operational seed runs.
+
+---
+
+## Decision 19 — Standardised Env Validation & Correlation-Tagged Sanitised Error Logging
+
+- **Chose:** Align strict startup validation between `apps/api` and `apps/web` (strict `JWT_ACCESS_TTL` parsing with zero silent fallback, HTTPS requirement for non-loopback `NODE_ENV=production` `APP_ORIGIN` / `BACKEND_API_URL`, pathless `APP_ORIGIN`, 32+ char non-placeholder secrets), and emit `x-request-id` correlation headers with sanitised structured JSON logs (no raw `exception.message`, connection strings, or bearer tokens; dev-only redacted stacks) in `AllExceptionsFilter`.
+- **Rejected:** Silent default TTL coercion (`?? 900`) on invalid env config, HTTP non-loopback prod URLs, or logging unredacted Prisma/library exception messages containing SQL or secrets.
+- **Why:** Ensures fail-closed startup configuration across both tiers and traceable yet non-leaking incident diagnostics.

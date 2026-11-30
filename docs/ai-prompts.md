@@ -67,3 +67,29 @@ Requested Session 2 implementation without adding Session 3+ features:
 - **Rate-limit attempt accounting:** In the isolated `ThrottlerGuard` test, sending 2 invalid `400` payloads plus 3 invalid `401` logins consumed all 5 attempts in the 60s window, so the test's 6th request hit `429` earlier than expected—confirming `ThrottlerGuard` triggers prior to controller execution. Adjusted test sequence to verify 2 `400`s + 3 uniform `401`s + 6th `429`.
 - **Next.js root `.env` server fallback:** Verified Next.js (`apps/web`) does not load `../../.env` automatically, so added `ensureMonorepoEnvLoaded()` inside server-only `server-env.ts`.
 - **End-to-end BFF & SSR verification:** Verified live `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` (16/16 passing), `pnpm prisma:seed` idempotency, BFF CSRF `403`, `HttpOnly` cookie issuance without `accessToken` in JSON, SSR protected pages, logout `204` cookie clearing, and technician `403` enforcement.
+
+---
+
+## 5. Session 2.1 — Security Hardening, Concurrency Corrections, Regression Testing & Finalisation
+
+### Prompt
+Requested targeted security and concurrency hardening of Session 2 before Session 3 without introducing Session 3–6 features:
+1. Remove permissive NestJS CORS so browser JS cannot bypass BFF `HttpOnly` cookie isolation.
+2. Add production-safe guardrails to `test-db.ts` (`_test` DB requirement, production checks, `current_database()` check before `TRUNCATE`).
+3. Serialize concurrent job mutations (`update`, `archive`, `restore`) via `SELECT ... FOR UPDATE` + optional `expectedUpdatedAt` (`409`) and permit descriptive edits on `COMPLETED` jobs (`200`) while blocking schedule edits (`409`).
+4. Replace in-memory login throttling with PostgreSQL-backed rate limiting (`login_rate_limits`), signed BFF client IP forwarding (`BFF_CLIENT_IP_SECRET`), forged `X-Forwarded-For` rejection, and per-instance BFF pre-check.
+5. Guard `prisma/seed.ts` against production execution, inactive-user reactivation, active-account overwrites, role conflicts, and password logging.
+6. Standardise strict env validation (`apps/api` and `apps/web`) and sanitise `AllExceptionsFilter` logging with `x-request-id` correlation.
+7. Expand automated regression tests, update docs + `SUBMISSION.md`, and verify live workspace + BFF checks.
+
+### What was generated / changed
+- **Schema & Migrations (`apps/api/prisma/`):** Added `LoginRateLimit` model and migration `20261201020000_add_login_rate_limits` (`chk_login_rate_limits_positive_count`, `chk_login_rate_limits_window_order`, `login_rate_limits_expires_at_idx`), hardened `seed.ts`, updated `.env.example`.
+- **Backend (`apps/api/src/`):** Removed `app.enableCors` in `main.ts`, removed `@nestjs/throttler` and `CORS_ORIGIN`, added `LoginRateLimitService` & `LoginRateLimitGuard`, added `FOR UPDATE` + `expectedUpdatedAt` + completed-job policy in `JobsService`/`UpdateJobDto`, tightened `env.config.ts`, sanitised `AllExceptionsFilter`.
+- **Frontend/BFF (`apps/web/src/`):** Added `rate-limit-bff.ts`, signed `x-bff-client-ip` forwarding in `lib/bff.ts`, aligned `server-env.ts` validation, enabled descriptive edits (`expectedUpdatedAt` + disabled schedule inputs) on `COMPLETED` jobs in `JobForm`, `JobsListClient`, `JobDetailActions`, and `/jobs/[id]/edit`.
+- **Tests (`apps/api/`):** Hardened `test/helpers/test-db.ts` and `create-test-app.ts`; added/updated `env.config.spec.ts`, `all-exceptions.filter.spec.ts`, `test-db-safety.spec.ts`, `seed-safety.e2e-spec.ts`, `session2-hardening.e2e-spec.ts`, and `auth-rbac-jobs.e2e-spec.ts`.
+- **Docs:** Updated `docs/architecture.md`, `docs/schema.md`, `docs/decisions.md`, `docs/plan.md`, `docs/ai-prompts.md`, and `SUBMISSION.md` Goal checklist.
+
+### What was corrected & manually verified
+- **Live BFF rate-limit accounting during E2E check:** An initial live verification script asserted 5 additional failed logins after 1 successful login in the same 60s IP window; the 5th failure (6th total from that IP) returned `429` directly from `rate-limit-bff.ts` before hitting NestJS, confirming BFF pre-check + PostgreSQL throttling parity. Adjusted script to test 1 login + 4 failures + 6th `429`.
+- **Prisma schema field name vs. DTO field:** Corrected scratch E2E setup script from `description` to Prisma column/field `workDescription`.
+- **Verification results:** Confirmed `pnpm typecheck`, `pnpm lint`, `pnpm test` (6 suites, 38 tests passing), `pnpm build`, live `next start` + `apps/api/dist/main.js` security/concurrency verification, and idempotent `pnpm prisma:seed` all passed cleanly.

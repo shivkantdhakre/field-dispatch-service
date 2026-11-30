@@ -100,3 +100,24 @@
 - **Session 4:** Job lifecycle transitions (`EN_ROUTE`, `ON_SITE`, `COMPLETED`), parts recording, completion requirements, full timeline UI.
 - **Session 5:** Search/filter/sort on `/jobs`, bulk assignment, CSV dispatch sheet export, dashboard KPIs/14-day chart, running-late alerts & badge.
 - **Session 6:** Full demo dataset seeding, Vercel/Render/managed PG deployment, completed `SUBMISSION.md`.
+
+---
+
+## 5. Session 2.1: Security Hardening, Concurrency Corrections & Regression Finalisation
+
+### Estimated vs. Actual Time
+- **Session 2.1 estimated time:** ~2 hours
+- **Session 2.1 actual time spent:** _To be filled in by author_
+
+### Hardening & Corrections Implemented
+- **CORS Removal & BFF Isolation (`apps/api/src/main.ts`, `apps/api/test/helpers/create-test-app.ts`):** Removed `app.enableCors(...)` and `CORS_ORIGIN`, disabled `x-powered-by`, and blocked browser cross-origin API calls so JWTs stay confined behind Next.js BFF route handlers.
+- **Test DB Safety Guardrails (`apps/api/test/helpers/test-db.ts`):** Enforced `_test` DB name suffix, blocked `NODE_ENV=production` and production-like hosts/DB keywords, added derived `_test` fallback when `TEST_DATABASE_URL` is unset, and verified live `SELECT current_database()` immediately before `TRUNCATE`.
+- **Job Concurrency & Completed-Job Policy (`apps/api/src/jobs/*`, `apps/web/src/components/JobForm.tsx`):** Added `SELECT ... FOR UPDATE` row-level locking inside `prisma.$transaction({ timeout: 10000 })` on `update`/`archive`/`restore`, added optional `expectedUpdatedAt` optimistic concurrency validation (`409 Conflict`), and permitted descriptive corrections on non-archived `COMPLETED` jobs (`200`) while rejecting schedule edits (`409`) and execution fields (`400`), with matching UI support on `/jobs/[id]/edit`.
+- **PostgreSQL + BFF Login Rate Limiting (`20261201020000_add_login_rate_limits`, `LoginRateLimitService`, `LoginRateLimitGuard`, `rate-limit-bff.ts`, `lib/bff.ts`):** Replaced `@nestjs/throttler` with atomic PostgreSQL `login_rate_limits` (`5/min` per HMAC-hashed IP and account email), signed BFF-to-API client IP headers (`BFF_CLIENT_IP_SECRET`), ignored forged `X-Forwarded-For`, and added a per-instance BFF pre-check.
+- **Non-Destructive Production-Guarded Seed (`apps/api/prisma/seed.ts`):** Blocked seeding in `NODE_ENV=production` unless `ALLOW_PRODUCTION_SEED=true`, preserved inactive accounts without reactivating them, left existing active users/passwords untouched, errored on role conflicts, and omitted passwords from output.
+- **Standardised Env Validation & Sanitised Error Logging (`env.config.ts`, `server-env.ts`, `AllExceptionsFilter`):** Enforced strict `JWT_ACCESS_TTL` parsing, non-loopback `production` HTTPS + pathless origin checks, `x-request-id` correlation headers, and sanitised JSON error logs (redacting URLs/secrets and withholding stacks in production).
+
+### Features Tested
+- **Jest Unit & PostgreSQL Integration/Concurrency Suite (`pnpm test`):** 6 suites, 38 tests passed (`env.config.spec.ts`, `all-exceptions.filter.spec.ts`, `test-db-safety.spec.ts`, `seed-safety.e2e-spec.ts`, `auth-rbac-jobs.e2e-spec.ts`, `session2-hardening.e2e-spec.ts`) covering CORS omission, `LoginRateLimitGuard` / cross-instance PostgreSQL throttling, `FOR UPDATE` serialization, `expectedUpdatedAt` conflicts, `COMPLETED` job edits, seed guardrails, test-DB guardrails, and sanitised error logging.
+- **Live Next.js BFF + NestJS Runtime (`next start` + `apps/api/dist/main.js` against `field_service_dispatch_test`):** Verified zero `Access-Control-Allow-Origin` headers on `OPTIONS`/`GET`, unauthenticated `/jobs` redirect (`307 -> /login`), `/api/unknown` `404`, cross-origin `POST`/`PATCH` CSRF rejection (`403`), `HttpOnly`/`SameSite=Lax`/`Path=/`/`Secure` cookie without `accessToken` in JSON (`no-store`), `COMPLETED` job descriptive `PATCH` (`200`) and schedule `PATCH` (`409`), logout (`204`), and forged `X-Forwarded-For` `429` throttling with `Retry-After`.
+- **Workspace & DB Checks:** `pnpm prisma:validate`, `pnpm prisma:deploy`, `pnpm prisma:generate`, `prisma migrate diff` (empty), `pnpm prisma:seed` (idempotent twice), `pnpm typecheck`, `pnpm lint`, and `pnpm build` all passed cleanly.

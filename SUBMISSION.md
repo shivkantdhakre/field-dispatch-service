@@ -34,16 +34,16 @@ Mark each honestly. Partial is fine — say what is partial.
 
 | # | Goal | Status | Notes |
 |---|------|--------|-------|
-| 1 | | Done / Partial / Not done | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
-| 5 | | | |
-| 6 | | | |
-| 7 | | | |
-| 8 | | | |
-| 9 | | | |
-| 10 | | | |
+| 1 | Accounts and roles (`DISPATCHER` / `TECHNICIAN`) | Partial | Email/password login (`Argon2id`), HTTP-only BFF cookie auth, JWT + live DB active/role validation, PostgreSQL-backed login throttling, server-side RBAC, and technician-scoped read endpoints implemented; technician status/parts mutations arrive in Sessions 3–4. |
+| 2 | Jobs (create, edit, archive, restore, queue) | Partial | Dispatchers create, view, edit (including descriptive corrections on `COMPLETED` jobs with `FOR UPDATE` + `expectedUpdatedAt` concurrency safety), archive, and restore jobs with atomic `JobEvent` logging and server pagination; technician assignment display/management arrives in Session 3. |
+| 3 | Parts used | Not done | Schema `part_usages` table and constraints implemented in PostgreSQL; API/UI endpoints scheduled for Session 4. |
+| 4 | Job lifecycle with rules | Not done | `JobStatus` enum and completion DB `CHECK` constraints implemented; state-machine transitions scheduled for Session 4. |
+| 5 | Assignment & scheduling overlap prevention | Not done | `job_assignments` partial unique index and 10-step locking architecture designed; assignment APIs/UI scheduled for Session 3. |
+| 6 | Finding jobs (search, filters, sorting, pagination) | Partial | Server-side pagination and archive toggle implemented; search, filters, and sort controls scheduled for Session 5. |
+| 7 | Bulk assignment & daily CSV dispatch sheet export | Not done | Scheduled for Session 5. |
+| 8 | Dashboard KPIs, breakdowns & 14-day chart | Not done | Placeholder `/dashboard` shell implemented; live metrics and charts scheduled for Session 5. |
+| 9 | Immutable job history timeline | Partial | `job_events` table, `trg_job_events_append_only` DB trigger, and transactional creation/edit/archive/restore events implemented; assignment/status/part/note events and UI timeline viewer arrive in Sessions 3–4. |
+| 10 | Running-late alerts & versioned dismissal | Not done | `late_alert_dismissals` table, unique `(job_id, schedule_version)` constraint, and `scheduleVersion` increments implemented; alert detection, badge, and dismissal UI scheduled for Session 5. |
 
 ## How much time did you actually spend?
 

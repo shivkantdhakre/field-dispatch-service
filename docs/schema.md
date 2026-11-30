@@ -3,8 +3,9 @@
 This document describes the PostgreSQL relational schema defined in [`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma) and applied via:
 1. [`apps/api/prisma/migrations/20261201000000_init/migration.sql`](../apps/api/prisma/migrations/20261201000000_init/migration.sql)
 2. [`apps/api/prisma/migrations/20261201010000_strengthen_constraints_and_indexes/migration.sql`](../apps/api/prisma/migrations/20261201010000_strengthen_constraints_and_indexes/migration.sql)
+3. [`apps/api/prisma/migrations/20261201020000_add_login_rate_limits/migration.sql`](../apps/api/prisma/migrations/20261201020000_add_login_rate_limits/migration.sql)
 
-> **Session 2 Schema Note:** **No database schema changes or new migrations were needed in Session 2.** The Session 1 schema (`users`, `jobs`, `job_assignments`, `part_usages`, `job_events`, `late_alert_dismissals`) already included all authentication columns (`email`, `password_hash`, `role`, `is_active`), job fields, `JobAssignment` relations for technician scoping, and `JobEvent` audit fields.
+> **Session 2 & 2.1 Schema Note:** Session 2 required no schema changes beyond the Session 1 tables (`users`, `jobs`, `job_assignments`, `part_usages`, `job_events`, `late_alert_dismissals`). Session 2.1 added an operational **`login_rate_limits`** table (additive migration #3) to enforce persistent, cross-instance login throttling inside PostgreSQL without introducing Redis.
 
 ---
 
@@ -35,7 +36,7 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 | `created_at` | `TIMESTAMPTZ(6)` | No | `CURRENT_TIMESTAMP` | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ(6)` | No | Managed by Prisma `@updatedAt` | Last modification timestamp |
 
-**Demo Seed Strategy (`apps/api/prisma/seed.ts`):** Provisions one `DISPATCHER` and one `TECHNICIAN` account using `SEED_*` environment variables (never hardcoded), hashes passwords with Argon2id, normalizes emails, and operates idempotently—updating existing accounts only when the existing `role` matches the expected role, and failing loudly on unexpected role conflicts.
+**Demo Seed Strategy (`apps/api/prisma/seed.ts`):** Provisions one `DISPATCHER` and one `TECHNICIAN` account using `SEED_*` environment variables (never hardcoded), hashes passwords with Argon2id, and normalizes emails. Hardened in Session 2.1 to abort when `NODE_ENV=production` unless `ALLOW_PRODUCTION_SEED=true`, fail loudly on role conflicts, preserve existing active accounts without overwriting passwords, leave deactivated accounts (`is_active = false`) inactive, and emit summary logs without passwords.
 
 ### `jobs`
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Purpose |
@@ -102,6 +103,16 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 | `dismissed_by_id` | `UUID` | No | FK -> `users(id)` (`ON DELETE RESTRICT`) | Dispatcher who dismissed alert |
 | `dismissed_at` | `TIMESTAMPTZ(6)` | No | `CURRENT_TIMESTAMP` | Dismissal timestamp |
 
+### `login_rate_limits`
+| Column | PostgreSQL Type | Nullable | Default / Constraint | Purpose |
+|---|---|---|---|---|
+| `key_hash` | `VARCHAR(64)` | No | PK | HMAC-SHA256 hex digest of normalized rate-limit key (`ip:<clientIp>` or `acct:<email>`) |
+| `window_started_at` | `TIMESTAMPTZ(6)` | No | — | Start instant of the active fixed rate-limit window |
+| `attempt_count` | `INTEGER` | No | `chk_login_rate_limits_positive_count` (`>= 1`) | Number of login attempts recorded in current window |
+| `expires_at` | `TIMESTAMPTZ(6)` | No | `chk_login_rate_limits_window_order` (`expires_at > window_started_at`), indexed | Window expiration instant used for reset and expired-row cleanup |
+
+**Concurrency & Retention (`LoginRateLimitService`):** Uses an atomic single-statement `INSERT INTO "login_rate_limits" ... ON CONFLICT ("key_hash") DO UPDATE` that resets `window_started_at`, `attempt_count`, and `expires_at` when `expires_at <= now`, and increments `attempt_count` otherwise. Expired rows (`expires_at <= now`) are periodically purged opportunistically (~20% of consumes) and via explicit `cleanupExpired()`.
+
 ---
 
 ## 3. Relationships
@@ -127,15 +138,16 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 3. **Non-empty core strings, positive values, symmetric completion:** `CHECK` constraints on `users`, `jobs`, `part_usages`, `late_alert_dismissals`, and `chk_jobs_noncompleted_clears_completion`.
 4. **Single active assignment per `(job, technician)`:** Partial unique index `uq_job_assignments_active_job_technician` (`WHERE unassigned_at IS NULL`) + unassignment field pairing/chronology checks.
 5. **JSONB object metadata & append-only events:** `chk_job_events_metadata_is_object` and trigger `trg_job_events_append_only`.
+6. **Valid rate-limit counters & windows:** `chk_login_rate_limits_positive_count` (`attempt_count >= 1`) and `chk_login_rate_limits_window_order` (`expires_at > window_started_at`).
 
 ### Enforced by Application Code
-- **Session 2 (Implemented):** Argon2id password verification, `is_active` validation on every request, RBAC (`DISPATCHER` vs. `TECHNICIAN`), technician scoping (`404` concealment), strict DTO whitelisting (`forbidNonWhitelisted`), `scheduleVersion` increments on `scheduledStartAt`/`estimatedDurationMinutes` changes, archive/restore conflict checks, and transactional `JobEvent` logging.
+- **Sessions 2–2.1 (Implemented):** Argon2id password verification, `is_active` validation on every request, RBAC (`DISPATCHER` vs. `TECHNICIAN`), technician scoping (`404` concealment), strict DTO whitelisting (`forbidNonWhitelisted`), row-level `SELECT ... FOR UPDATE` job locking + optional `expectedUpdatedAt` conflict checks (`409`), descriptive-only editing on `COMPLETED` jobs (`409` on schedule changes), `scheduleVersion` increments on non-completed schedule changes, archive/restore conflict checks, atomic `JobEvent` logging, and PostgreSQL-backed `ip:`/`acct:` login rate limiting.
 - **Sessions 3–5 (Planned):** Enforcing `users.role = 'TECHNICIAN'` and `is_active = true` on assignments, scheduling interval overlap checks (`FOR UPDATE` locking), lifecycle transitions, >= 1 part requirement on completion, bulk outcomes, and `APP_TIMEZONE` reporting.
 
 ---
 
 ## 5. Indexing Strategy, Denormalisation & 100x Bottlenecks
 
-- **Indexes:** Covering unique/composite indexes for auth lookup, dispatcher non-archived queue (`(archived_at, scheduled_start_at)`), active technician assignments (`uq_job_assignments_active_job_technician`, `idx_job_assignments_active_technician`), chronological `job_events`, and all FKs (`job_assignments_unassigned_by_id_idx` included).
+- **Indexes:** Covering unique/composite indexes for auth lookup, dispatcher non-archived queue (`(archived_at, scheduled_start_at)`), active technician assignments (`uq_job_assignments_active_job_technician`, `idx_job_assignments_active_technician`), chronological `job_events`, all FKs (`job_assignments_unassigned_by_id_idx` included), and `login_rate_limits_expires_at_idx` for expired rate-limit cleanup.
 - **Denormalisation:** `scheduled_end_at` is intentionally derived dynamically; `jobs.completed_at` and `job_events.metadata` snapshots are intentionally materialized for reporting/timeline performance.
 - **100x Bottlenecks:** Leading-wildcard `ILIKE` search (`pg_trgm` GIN needed), `job_events` growth (monthly partitioning needed), computed overlap windows (`tstzrange` + GiST needed), deep `OFFSET` pagination (keyset pagination needed), and 14-day aggregations (daily rollups needed).
