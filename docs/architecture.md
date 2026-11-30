@@ -8,11 +8,11 @@
 
 Field Service Dispatch is structured as a **TypeScript modular monolith** inside a `pnpm` workspace monorepo. It coordinates ~12 field technicians across plumbing, HVAC, and appliance repair jobs with two roles (`DISPATCHER` and `TECHNICIAN`).
 
-```
+```text
 field-service-dispatch/
 ├── apps/
-│   ├── web/    # Next.js (App Router, React 19, Tailwind CSS)
-│   └── api/    # NestJS REST API + Prisma ORM + SQL migrations
+│   ├── web/    # Next.js 15 (App Router, React 19, Tailwind CSS v4)
+│   └── api/    # NestJS 11 REST API + Prisma 6 ORM + SQL migrations
 ├── docs/       # Architecture, schema, plan, decisions, AI prompt log
 ├── docker-compose.yml
 └── .env.example
@@ -23,14 +23,13 @@ field-service-dispatch/
 ```mermaid
 flowchart LR
     Browser["Browser UI<br/>(Dispatcher & Technician)"]
-    Web["apps/web<br/>Next.js App Router<br/>Local: :3000 | Prod: Vercel"]
-    Api["apps/api<br/>NestJS REST API<br/>Local: :3001 | Prod: Render"]
-    Db[("PostgreSQL 17<br/>Prisma ORM + SQL Constraints/Triggers<br/>Local: Docker Compose | Prod: Managed PG")]
+    Web["apps/web<br/>Next.js App Router + Same-Origin BFF Proxy (Planned)<br/>Local: :3000 | Prod: Vercel"]
+    Api["apps/api<br/>NestJS REST API (RBAC, Validation, Transactions)<br/>Local: :3001 | Prod: Render"]
+    Db[("PostgreSQL 17<br/>Prisma ORM + SQL Constraints & Triggers<br/>Local: Docker Compose (:5433/:5432) | Prod: Managed PG")]
 
-    Browser -->|"Page loads / SSR"| Web
-    Browser -->|"REST JSON over HTTPS (+ Cookies/JWT planned)"| Api
-    Web -.->|"NEXT_PUBLIC_API_URL"| Api
-    Api -->|"Prisma Client + Transactional SQL"| Db
+    Browser -->|"Page loads & same-origin /api proxy calls (HttpOnly cookie)"| Web
+    Web -->|"REST JSON over HTTPS (Auth + CORS)"| Api
+    Api -->|"Prisma Client + Transactional Row Locks"| Db
 ```
 
 ---
@@ -38,28 +37,30 @@ flowchart LR
 ## 2. Moving Pieces and Responsibilities
 
 ### Frontend (`apps/web`)
-- **Implemented (Session 1):** Next.js 15 App Router workspace with Tailwind CSS v4 and a minimal `"Field Service Dispatch"` landing page (`apps/web/src/app/page.tsx`).
+- **Implemented (Session 1):**
+  - Next.js 15 App Router workspace with React 19, Tailwind CSS v4, ESLint 9 flat config, and a minimal `"Field Service Dispatch"` landing page ([`apps/web/src/app/page.tsx`](../apps/web/src/app/page.tsx)).
 - **Planned (Sessions 2–6):**
-  - Role-aware authenticated UI (login, dispatcher console vs technician job view).
+  - Same-origin Next.js BFF proxy route handlers forwarding authenticated browser requests to NestJS.
+  - Login flow and role-aware workspace (Dispatcher console vs. Technician "My Jobs" view).
   - Server-filtered, sorted, and paginated dispatch queue table.
-  - Job creation/editing/archiving forms, technician assignment controls, and bulk assignment dialog with per-job result reporting.
+  - Job creation/editing/archiving/restoration forms, technician assignment controls, and bulk assignment dialog with per-job result reporting.
   - Job detail view with immutable timeline, parts-used log, notes, and status progression actions.
-  - Dashboard KPI cards, 14-day completed jobs chart, running-late alerts area with navigation count badge, and CSV dispatch sheet export trigger.
+  - Dashboard KPI cards, breakdowns by status and technician, 14-day completed jobs chart, running-late alerts view with navigation count badge, and CSV dispatch sheet export trigger.
 
 ### Backend (`apps/api`)
 - **Implemented (Session 1):**
-  - NestJS 11 bootstrap (`src/main.ts`) with global `ValidationPipe` (`whitelist`, `forbidNonWhitelisted`, `transform`), environment-driven CORS (`CORS_ORIGIN`), and graceful shutdown hooks.
-  - Global `ConfigModule` (`src/common/config/env.config.ts`) validating `API_PORT`, `CORS_ORIGIN`, and optional `DATABASE_URL`.
-  - Global `PrismaModule` / `PrismaService` (`src/prisma/`) managing PostgreSQL lifecycle.
-  - Database-aware `HealthModule` (`GET /health`) querying PostgreSQL (`SELECT 1`) and returning HTTP `200` when connected or HTTP `503` when unreachable.
+  - NestJS 11 bootstrap ([`apps/api/src/main.ts`](../apps/api/src/main.ts)) with global `ValidationPipe` (`whitelist`, `forbidNonWhitelisted`, `transform`), environment-driven CORS (`CORS_ORIGIN`, `credentials: true`), and graceful shutdown hooks.
+  - Global `ConfigModule` with startup environment validation ([`apps/api/src/common/config/env.config.ts`](../apps/api/src/common/config/env.config.ts)) enforcing `API_PORT`, `CORS_ORIGIN`, a valid `postgresql://`/`postgres://` `DATABASE_URL`, and a valid IANA `APP_TIMEZONE` (default `Asia/Kolkata`).
+  - Global `PrismaModule` / `PrismaService` ([`apps/api/src/prisma/prisma.service.ts`](../apps/api/src/prisma/prisma.service.ts)) managing PostgreSQL connection lifecycle without crashing `/health` availability reporting if the DB is temporarily unreachable.
+  - Database-aware `HealthModule` (`GET /health`) executing `SELECT 1` against PostgreSQL and returning HTTP `200` when connected or HTTP `503` when unreachable without leaking secrets or stack traces.
 - **Planned (Sessions 2–6):**
-  - Modular domain modules (`AuthModule`, `UsersModule`, `JobsModule`, `AssignmentsModule`, `PartsModule`, `EventsModule`, `DashboardModule`, `AlertsModule`).
-  - Server-side RBAC guards (`DISPATCHER` vs `TECHNICIAN`), job lifecycle state-machine validation, transactional scheduling conflict checks, CSV streaming/export, and audit event recording.
+  - Domain modules: `AuthModule`, `UsersModule`, `JobsModule`, `AssignmentsModule`, `PartsModule`, `EventsModule`, `DashboardModule`, `AlertsModule`.
+  - Server-side JWT verification & RBAC guards (`DISPATCHER` vs. `TECHNICIAN`), lifecycle state-machine validation, 10-step transactional scheduling concurrency control, CSV export, and transactional audit logging.
 
 ### Database (`PostgreSQL`)
 - **Implemented (Session 1):**
-  - Configured via `docker-compose.yml` (`postgres:17-alpine`) with environment-driven credentials, persistent named volume `field_service_dispatch_postgres_data`, and container health check (`pg_isready`).
-  - Complete relational Prisma schema (`apps/api/prisma/schema.prisma`) and initial SQL migration (`apps/api/prisma/migrations/20261201000000_init/migration.sql`) defining all 6 core tables, foreign keys, composite indexes, partial unique index, `CHECK` constraints, and the `job_events` append-only trigger.
+  - Docker Compose service (`postgres:17-alpine`) in [`docker-compose.yml`](../docker-compose.yml) with environment-driven credentials, persistent named volume `field_service_dispatch_postgres_data`, configurable host port `${POSTGRES_PORT:-5432}:5432`, and `pg_isready` health check.
+  - Prisma schema ([`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma)) and two applied migrations ([`20261201000000_init`](../apps/api/prisma/migrations/20261201000000_init/migration.sql) and [`20261201010000_strengthen_constraints_and_indexes`](../apps/api/prisma/migrations/20261201010000_strengthen_constraints_and_indexes/migration.sql)) enforcing 6 core tables, FKs (`ON DELETE RESTRICT`), partial unique active-assignment index, `CHECK` constraints, and the `job_events` append-only trigger.
 
 ---
 
@@ -67,96 +68,121 @@ flowchart LR
 
 | Piece | Local Development | Production Target | Communication |
 |---|---|---|---|
-| `apps/web` | `http://localhost:3000` (`pnpm dev:web`) | Vercel | Serves UI to browser; reads `NEXT_PUBLIC_API_URL` |
-| `apps/api` | `http://localhost:3001` (`pnpm dev:api`) | Render Web Service | REST/JSON over HTTP/HTTPS with CORS configured for web origin |
-| PostgreSQL | Docker Compose `postgres:17-alpine` (`${POSTGRES_PORT:-5432}:5432`) | Managed PostgreSQL (e.g., Supabase or Render Postgres) | TCP/TLS via `DATABASE_URL` from `apps/api` only (never exposed to browser) |
+| `apps/web` | `http://localhost:3000` (`pnpm dev:web`) | Vercel | Serves SSR/UI and same-origin BFF `/api/*` proxy routes |
+| `apps/api` | `http://localhost:3001` (`pnpm dev:api`) | Render Web Service | REST/JSON over HTTP/HTTPS; strict `CORS_ORIGIN` (`credentials: true`) |
+| PostgreSQL | Docker Compose `postgres:17-alpine` (`5433` locally due to host PG on `5432`) | Managed PostgreSQL (e.g., Supabase or Render Postgres) | TCP/TLS via `DATABASE_URL` from `apps/api` only |
 
-The browser never connects directly to PostgreSQL. All data access, filtering, pagination, authorization, and state transitions flow through the NestJS REST API.
+The browser never communicates directly with PostgreSQL.
 
 ---
 
-## 4. Representative Request Paths
+## 4. Authentication Architecture (Finalised for Session 2)
+
+Because production separates **Vercel** (`apps/web`) and **Render** (`apps/api`) onto different sites/origins, relying on browser cross-site `SameSite=None` cookies risks third-party cookie blocking in modern browsers, while storing JWTs in `localStorage` exposes credentials to XSS.
+
+### Chosen Strategy: Short-Lived JWT in `HttpOnly` Cookie + Same-Origin Next.js BFF Proxy
+1. **Login & Cookie Issuance:**
+   - The browser submits credentials to a same-origin Next.js route handler (`/api/auth/login`), which forwards to NestJS `POST /auth/login`.
+   - NestJS verifies email/password (`is_active = true`) and signs a short-lived JWT access token (`expiresIn`, e.g., `15m`–`60m` or session lifetime appropriate to dispatch shifts).
+   - The Next.js BFF sets the JWT in an **`HttpOnly`**, **`Secure`** (in production HTTPS), **`SameSite=Lax`**, `Path=/` first-party cookie on the frontend origin. No token is ever stored in `localStorage` or readable by client JavaScript.
+2. **Authenticated Requests:**
+   - Browser client components call same-origin `/api/...` routes on `apps/web`; the BFF reads the `HttpOnly` cookie and forwards the token (`Authorization: Bearer <jwt>` or forwarded cookie) server-to-server to NestJS on Render.
+   - Next.js Server Components can also attach the cookie from `cookies()` during SSR without exposing tokens to the client bundle.
+3. **CSRF & CORS Protection:**
+   - First-party `SameSite=Lax` prevents cross-site state-changing form/fetch CSRF, reinforced by verifying `Origin`/`Referer` matches the frontend host on mutating BFF requests.
+   - NestJS maintains strict `CORS_ORIGIN` allowlisting (`credentials: true`) so untrusted browser origins cannot invoke the API directly.
+4. **Clear Boundary Separation:**
+   - **Browser / Next.js BFF Authentication Boundary:** Holds only the opaque `HttpOnly` cookie, handles login/logout cookie lifecycle, and gates SSR UI views—it never acts as the authority for role or data permissions.
+   - **NestJS Authorization Boundary:** Independently validates the JWT on every API endpoint, checks active account status, enforces `@Roles(UserRole.DISPATCHER)` vs. `@Roles(UserRole.TECHNICIAN)` guards, and scopes technician queries/mutations exclusively to jobs where the authenticated user holds an active `job_assignments` row (`unassigned_at IS NULL`).
+
+---
+
+## 5. Representative Request Paths
 
 ### A. Implemented End-to-End Request Path: `GET /health`
-1. Client sends `GET http://localhost:3001/health`.
-2. NestJS routes the request to `HealthController.check()` (`apps/api/src/health/health.controller.ts`).
-3. `HealthController` delegates to `HealthService.check()` (`apps/api/src/health/health.service.ts`).
-4. `HealthService` executes `await this.prisma.$queryRaw\`SELECT 1\`` via `PrismaService`.
-5. If PostgreSQL responds: `HealthController` returns HTTP `200 OK` with `{ "status": "ok", "database": "connected", "timestamp": "..." }`.
-6. If PostgreSQL is unreachable: `HealthService` logs a sanitized error (never exposing `DATABASE_URL`) and `HealthController` sets HTTP `503 Service Unavailable` with `{ "status": "error", "database": "disconnected", "timestamp": "..." }`.
+1. Client requests `GET http://localhost:3001/health`.
+2. `HealthController.check()` delegates to `HealthService.check()`.
+3. `HealthService` executes `await this.prisma.$queryRaw\`SELECT 1\`` via `PrismaService`.
+4. Connected: returns HTTP `200 OK` with `{"status":"ok","database":"connected","timestamp":"..."}`.
+5. Disconnected: logs `"Health check failed: PostgreSQL is unreachable"` and returns HTTP `503 Service Unavailable` with `{"status":"error","database":"disconnected","timestamp":"..."}` (no secrets or stack traces).
 
-### B. Planned End-to-End Request Path: Assigning Technicians (`POST /jobs/:id/assignments`, Session 3)
-1. Dispatcher submits technician IDs from `apps/web` to `POST /jobs/:id/assignments`.
-2. Auth and Role Guards verify an authenticated `DISPATCHER` JWT/session.
-3. ValidationPipe validates the DTO (`technicianIds: UUID[]`) via `class-validator`.
-4. `AssignmentsService` runs the conflict-checked PostgreSQL transaction (see Section 5 below), updates `jobs.status` from `UNASSIGNED` to `ASSIGNED` if needed, inserts `job_assignments`, appends `TECHNICIAN_ASSIGNED` (and `STATUS_CHANGED` if transitioned) to `job_events`, and returns the updated assignment state.
+### B. Planned End-to-End Request Path: Assign Technicians (`POST /jobs/:id/assignments`, Session 3)
+1. Dispatcher triggers assignment in `apps/web` -> Next.js BFF forwards authenticated request to NestJS `POST /jobs/:id/assignments`.
+2. NestJS Auth Guard validates JWT; Roles Guard requires `DISPATCHER`; `ValidationPipe` validates `technicianIds` (`UUID[]`).
+3. `AssignmentsService` executes the 10-step concurrency-safe transaction below, inserts `job_assignments`, updates `jobs.status` (`UNASSIGNED -> ASSIGNED` if needed), appends `job_events`, and commits.
 
 ---
 
-## 5. Scheduling Conflict Prevention Strategy (Planned for Session 3)
+## 6. Scheduling Concurrency Protocol (Finalised for Session 3)
 
-Each job defines a half-open time interval **`[start, end)`**:
+Each job defines a half-open scheduled window **`[start, end)`**:
 - `start = job.scheduled_start_at`
 - `end = job.scheduled_start_at + make_interval(mins => job.estimated_duration_minutes)`
 
-Two intervals `[A_start, A_end)` and `[B_start, B_end)` overlap if and only if:
-```text
-A_start < B_end  AND  A_end > B_start
+Two intervals overlap if and only if:
+```typescript
+existingStart < newEnd && existingEnd > newStart
 ```
-Back-to-back jobs where `A_end == B_start` do **not** overlap (`A_start < B_end` holds, `A_end > B_start` is false).
+Back-to-back jobs (`existingEnd === newStart`) do **not** conflict.
 
-### Concurrency Race Condition & Transactional Locking
-A naive `SELECT` for conflicts followed by `INSERT` suffers from a TOCTOU race if two dispatchers concurrently assign two overlapping jobs to the same technician—both transactions could pass the `SELECT` check before either commits.
+### Standard 10-Step Transactional Locking Protocol
+Every operation that alters technician schedules—**individual assignment, unassignment, reassignment, schedule updates, and per-job bulk assignment**—executes inside `prisma.$transaction` under PostgreSQL default `READ COMMITTED` using deterministic `SELECT ... FOR UPDATE` row locks:
 
-To prevent double-booking under concurrency, all assignment creation and schedule-window updates on assigned jobs will execute inside a single PostgreSQL transaction (`prisma.$transaction`) using **deterministic row-level locks**:
-1. Begin database transaction.
-2. Sort target `technicianId` values lexicographically and lock matching rows in `users` using `SELECT id FROM users WHERE id = ANY($1::uuid[]) AND role = 'TECHNICIAN' AND is_active = true ORDER BY id ASC FOR UPDATE`.
-   - Deterministic ID ordering eliminates circular lock-wait deadlocks when multi-technician assignments overlap.
-3. Lock the target `jobs` row (`SELECT ... FROM jobs WHERE id = $jobId FOR UPDATE`) to serialize concurrent edits/assignments on the same job.
-4. Query active assignments (`unassigned_at IS NULL`) for those technicians joined to non-archived (`archived_at IS NULL`), non-completed (`status <> 'COMPLETED'`) jobs whose `[scheduled_start_at, scheduled_start_at + estimated_duration_minutes)` overlaps the candidate window.
-   - When updating the schedule window of an already-assigned job, lock all currently assigned technicians in deterministic ID order and exclude `job.id` itself from the conflict check.
-5. Reject with an explanatory `409 Conflict` error listing the conflicting job/window if any overlap exists.
-6. Insert active `job_assignments` row(s) (backed by partial unique index `uq_job_assignments_active_job_technician` to prevent duplicate assignment to the same job).
-7. Transition `jobs.status` from `UNASSIGNED` to `ASSIGNED` if applicable.
-8. Append immutable `TECHNICIAN_ASSIGNED` (and `STATUS_CHANGED` when applicable) rows to `job_events`.
-9. Commit the transaction.
+1. **Begin** a database transaction.
+2. **Lock relevant `jobs` row(s)** in sorted UUID order (`SELECT id FROM jobs WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`) when operating on existing jobs.
+3. **Identify all affected technicians** (candidate technicians being assigned and/or technicians already holding active assignments on the job).
+4. **Lock relevant technician `users` rows** in sorted UUID order (`SELECT id FROM users WHERE id = ANY($1::uuid[]) AND role = 'TECHNICIAN' AND is_active = true ORDER BY id ASC FOR UPDATE`). Verify every requested technician exists, is active, and has role `TECHNICIAN`.
+5. **Query active assignments** (`unassigned_at IS NULL`) for the locked technicians joined to active (`archived_at IS NULL`), non-completed (`status <> 'COMPLETED'`) jobs and compute their `[start, end)` windows.
+6. **Exclude the current job** (`job.id <> $targetJobId`) when validating a schedule change on an already-assigned job.
+7. **Reject conflicting assignments** if `existingStart < newEnd && existingEnd > newStart` with an explanatory `409 Conflict` listing the conflicting job/window.
+8. **Apply the mutation** (insert `job_assignments`, set `unassigned_at`/`unassigned_by_id`, update `jobs.status` or `scheduled_start_at`/`estimated_duration_minutes`, increment `schedule_version` when schedule changes).
+9. **Record immutable `job_events` row(s)** inside the same transaction.
+10. **Commit** the transaction.
 
-**Why this fits ~12 technicians:** Contention is per-technician row lock within a tiny workforce (~12 active technicians), transactions take a few milliseconds, and PostgreSQL row locking requires zero external coordination services (no Redis distributed locks or advisory-lock key management).
+**Why row-level `FOR UPDATE` without changing isolation level or adding advisory locks:** At ~12 technicians, locking target `jobs` and `users` rows in deterministic sorted UUID order serializes concurrent edits per technician with zero deadlock cycles, zero `SERIALIZABLE` serialization-failure retry loops, and zero synthetic advisory-lock key management. Note: bulk assignment runs this protocol per job so non-conflicting jobs commit while conflicting ones report per-job failure details.
 
 ---
 
-## 6. Job Lifecycle & Identified Edge Cases (Planned for Sessions 3–4)
+## 7. Job Lifecycle & Finalised Unassignment Policy (Planned for Sessions 3–4)
 
-Intended state machine:
 ```text
 UNASSIGNED ──▶ ASSIGNED ──▶ EN_ROUTE ──▶ ON_SITE ──▶ COMPLETED
 ```
 
-Rules:
-- Assigning at least one technician to an `UNASSIGNED` job transitions it to `ASSIGNED`.
+- Assigning >= 1 technician to `UNASSIGNED` moves it to `ASSIGNED`.
 - Assigned technicians advance `ASSIGNED -> EN_ROUTE -> ON_SITE -> COMPLETED`.
-- Transitioning to `COMPLETED` requires a non-empty `completion_note` and at least one `part_usages` row on the job.
-- `COMPLETED` is terminal: no backward transitions, no status edits, and no technician assignment changes once completed.
-- All invalid transitions are rejected on the server (`400`/`409`) with an explanatory error message.
+- Transitioning to `COMPLETED` requires a non-empty `completion_note` and >= 1 `part_usages` record on the job, and sets `completed_at`.
+- `COMPLETED` is terminal: no backward status transitions and no assignment edits.
+- Schedule edits (`SCHEDULE_CHANGED`, incrementing `schedule_version`) are distinct from status transitions (`STATUS_CHANGED`).
 
-### Schedule Updates vs. Status Transitions
-- Editing a job's `scheduledStartAt` or `estimatedDurationMinutes` is a **schedule update**: it validates conflicts for all currently assigned technicians, increments `jobs.schedule_version`, and records a `SCHEDULE_CHANGED` event (allowing previously dismissed late alerts to reappear if the new window also passes). It does **not** alter `jobs.status`.
-- Advancing workflow progress is a **status transition**: it validates the state machine and records `STATUS_CHANGED` (plus `JOB_COMPLETED` when reaching `COMPLETED`).
+### Finalised Last-Technician Unassignment Policy
+Only dispatchers manage assignments; technicians cannot unassign themselves. When multiple technicians are assigned, removing one is permitted as long as >= 1 active technician remains. When removing the **last remaining** active technician:
 
-### Open Assumption Requiring Validation Before Session 3: Removing the Last Technician
-- **Ambiguity in brief:** The brief specifies assigning a technician moves `UNASSIGNED -> ASSIGNED`, but does not specify what happens if a dispatcher unassigns the **last remaining** technician from a job.
-- **Proposed simplest policy:**
-  - If the job is `ASSIGNED` (or `EN_ROUTE`/`ON_SITE`) and its last active technician is unassigned, automatically transition the job back to `UNASSIGNED` (emitting `TECHNICIAN_UNASSIGNED` + `STATUS_CHANGED` in `job_events`) so no active job sits in an assigned/in-progress state with zero assigned technicians.
-  - **Open question to confirm before Session 3/4:** Should unassigning the last technician when a job is already `EN_ROUTE` or `ON_SITE` be allowed (reverting to `UNASSIGNED`), or should dispatchers be required to assign a replacement technician first?
-- **Archiving assumption:** Archiving sets `archived_at` without erasing assignments or changing `status` (allowing clean restoration), and archived jobs (`archived_at IS NOT NULL`) are excluded from technician scheduling conflict checks and running-late alerts.
+| Current Job State | Last Technician Removed | Rationale |
+|---|---|---|
+| `ASSIGNED` | Return job status to `UNASSIGNED` (record `TECHNICIAN_UNASSIGNED` + `STATUS_CHANGED`) | No field travel has begun; job cleanly returns to unassigned queue |
+| `EN_ROUTE` | **Reject** (`409 Conflict`) until a replacement technician is assigned first | Prevents stranding an active in-transit dispatch with zero owners |
+| `ON_SITE` | **Reject** (`409 Conflict`) until a replacement technician is assigned first | Prevents stranding an active on-site job with zero owners |
+| `COMPLETED` | **Reject** (`409 Conflict`) all assignment modifications | Completed jobs and historical assignments are immutable |
+
+**Archiving policy:** Archiving sets `archived_at` without changing `status` or deleting assignment history; archived jobs (`archived_at IS NOT NULL`) are excluded from scheduling conflict checks and running-late alerts.
 
 ---
 
-## 7. What Was Intentionally Excluded
+## 8. Business Timezone Strategy (Finalised for Sessions 2–6)
 
-To keep the system proportional to a ~12-technician operations app and avoid overengineering:
-- **No microservices or message brokers** (no Kafka, RabbitMQ, or BullMQ; synchronous transactional REST requests are simpler and stronger for conflict consistency).
-- **No Redis cache or distributed lock manager** (PostgreSQL handles session/query load and `FOR UPDATE` locking natively at this scale).
-- **No Kubernetes or multi-container orchestration** (single NestJS container/service on Render + Next.js on Vercel).
-- **No stretch features in baseline scope** (no route optimization, GPS live tracking, photo uploads, inventory stock deduction, customer notifications, or AI features).
-- **No dummy UI stubs or premature empty backend feature modules** in Session 1.
+- **Configuration:** `APP_TIMEZONE` environment variable (demonstration default `APP_TIMEZONE=Asia/Kolkata`), validated at API startup as a valid IANA time zone in [`env.config.ts`](../apps/api/src/common/config/env.config.ts).
+- **Persistence:** All database timestamps use PostgreSQL `TIMESTAMPTZ(6)` storing UTC instants.
+- **Reporting & Exports:** Backend services convert UTC instants into `APP_TIMEZONE` boundaries whenever computing:
+  - Dashboard "jobs scheduled today" and "jobs completed today".
+  - The 14-day completed-jobs daily bar chart buckets.
+  - Selected-day dispatch queue filters and CSV dispatch sheet exports.
+  - Never relies on the browser's local timezone or an implicit host OS timezone.
+
+---
+
+## 9. Scope Intentionally Excluded
+
+- Microservices, Kafka, RabbitMQ, BullMQ, Redis, and Kubernetes (overkill for ~12 technicians).
+- Route optimization, live customer GPS tracking, before/after photo uploads, inventory deduction, signature capture, automated customer notifications, and AI features.
+- Any Session 2+ application endpoints or dummy UI dashboards in Session 1.
