@@ -20,6 +20,7 @@ import type {
   PaginatedJobsResponseDto,
 } from './dto/job-response.dto';
 import { ListJobsQueryDto } from './dto/list-jobs-query.dto';
+import { ListMyJobsQueryDto } from './dto/list-my-jobs-query.dto';
 import { UpdateJobDto } from './dto/update-job.dto';
 import { JobsService } from './jobs.service';
 
@@ -42,6 +43,15 @@ export class JobsController {
     @CurrentUser() actor: SafeUser,
   ): Promise<PaginatedJobsResponseDto> {
     return this.jobsService.list(query, actor);
+  }
+
+  @Roles(UserRole.TECHNICIAN)
+  @Get('my')
+  listMyJobs(
+    @Query() query: ListMyJobsQueryDto,
+    @CurrentUser() actor: SafeUser,
+  ): Promise<PaginatedJobsResponseDto> {
+    return this.jobsService.listMyJobs(query, actor);
   }
 
   @Get(':id')

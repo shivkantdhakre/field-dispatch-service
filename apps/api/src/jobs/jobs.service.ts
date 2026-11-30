@@ -14,47 +14,29 @@ import {
 } from '@prisma/client';
 import type { SafeUser } from '../auth/types/authenticated-user';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  JOB_MUTATION_TX_OPTIONS,
+  SchedulingService,
+} from '../scheduling/scheduling.service';
 import type { CreateJobDto } from './dto/create-job.dto';
 import type {
   JobResponseDto,
   PaginatedJobsResponseDto,
 } from './dto/job-response.dto';
 import type { ListJobsQueryDto } from './dto/list-jobs-query.dto';
+import type { ListMyJobsQueryDto } from './dto/list-my-jobs-query.dto';
 import type { UpdateJobDto } from './dto/update-job.dto';
-
-const JOB_MUTATION_TX_OPTIONS = {
-  timeout: 10_000,
-} as const;
-
-const JOB_RESPONSE_INCLUDE = {
-  createdBy: {
-    select: {
-      id: true,
-      name: true,
-    },
-  },
-  assignments: {
-    where: { unassignedAt: null },
-    orderBy: { assignedAt: 'asc' },
-    select: {
-      assignedAt: true,
-      technician: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-    },
-  },
-} satisfies Prisma.JobInclude;
-
-type JobWithRelations = Prisma.JobGetPayload<{
-  include: typeof JOB_RESPONSE_INCLUDE;
-}>;
+import {
+  JOB_RESPONSE_INCLUDE,
+  mapJobToResponseDto,
+} from './job-response.mapper';
 
 @Injectable()
 export class JobsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly schedulingService: SchedulingService,
+  ) {}
 
   async create(
     dto: CreateJobDto,
@@ -102,7 +84,7 @@ export class JobsService {
       return job;
     }, JOB_MUTATION_TX_OPTIONS);
 
-    return this.toResponseDto(created);
+    return mapJobToResponseDto(created);
   }
 
   async list(
@@ -152,7 +134,51 @@ export class JobsService {
     ]);
 
     return {
-      data: jobs.map((job) => this.toResponseDto(job)),
+      data: jobs.map((job) => mapJobToResponseDto(job)),
+      meta: {
+        page,
+        pageSize,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / pageSize),
+      },
+    };
+  }
+
+  async listMyJobs(
+    query: ListMyJobsQueryDto,
+    actor: SafeUser,
+  ): Promise<PaginatedJobsResponseDto> {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 20;
+    const skip = (page - 1) * pageSize;
+
+    const where: Prisma.JobWhereInput = {
+      archivedAt: null,
+      assignments: {
+        some: {
+          technicianId: actor.id,
+          unassignedAt: null,
+        },
+      },
+    };
+
+    const [jobs, total] = await Promise.all([
+      this.prisma.job.findMany({
+        where,
+        orderBy: [
+          { scheduledStartAt: 'asc' },
+          { createdAt: 'asc' },
+          { id: 'asc' },
+        ],
+        skip,
+        take: pageSize,
+        include: JOB_RESPONSE_INCLUDE,
+      }),
+      this.prisma.job.count({ where }),
+    ]);
+
+    return {
+      data: jobs.map((job) => mapJobToResponseDto(job)),
       meta: {
         page,
         pageSize,
@@ -185,7 +211,7 @@ export class JobsService {
       throw new NotFoundException('Job not found');
     }
 
-    return this.toResponseDto(job);
+    return mapJobToResponseDto(job);
   }
 
   async update(
@@ -218,15 +244,10 @@ export class JobsService {
         : undefined;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      // Session 3 scheduling extension contract:
-      // 1. Lock affected job rows in sorted UUID order (FOR UPDATE).
-      // 2. Lock affected technician user rows in sorted UUID order (FOR UPDATE).
-      // 3. Validate active assignments and overlapping job windows.
-      // 4. Mutate assignments or schedule.
-      // 5. Record immutable JobEvent history.
-      // 6. Commit transaction.
-      await this.lockJobRowForUpdate(tx, id);
+      // Steps 2-3: Lock target job row in ascending UUID order
+      await this.schedulingService.lockJobRowsForUpdate(tx, [id]);
 
+      // Steps 4-5: Reload locked job and active assignments
       const existing = await tx.job.findUnique({
         where: { id },
         include: JOB_RESPONSE_INCLUDE,
@@ -342,6 +363,31 @@ export class JobsService {
         return existing;
       }
 
+      // Steps 6-8: Only when the scheduled window changes AND technicians are assigned,
+      // lock affected technician user rows in sorted UUID order and validate overlaps.
+      if (scheduleChanged && existing.assignments.length > 0) {
+        const activeTechIds = existing.assignments.map(
+          (assignment) => assignment.technician.id,
+        );
+        await this.schedulingService.lockTechnicianRowsForUpdate(
+          tx,
+          activeTechIds,
+        );
+
+        const currentActiveAssignments = await tx.jobAssignment.findMany({
+          where: { jobId: id, unassignedAt: null },
+          select: { technicianId: true },
+        });
+
+        await this.schedulingService.assertNoScheduleConflicts(tx, {
+          technicianIds: currentActiveAssignments.map((a) => a.technicianId),
+          scheduledStartAt: parsedStartAt ?? existing.scheduledStartAt,
+          estimatedDurationMinutes:
+            dto.estimatedDurationMinutes ?? existing.estimatedDurationMinutes,
+          excludeJobId: id,
+        });
+      }
+
       const nextScheduleVersion = scheduleChanged
         ? existing.scheduleVersion + 1
         : existing.scheduleVersion;
@@ -350,6 +396,7 @@ export class JobsService {
         updateData.scheduleVersion = nextScheduleVersion;
       }
 
+      // Step 9: Persist update and immutable event atomically
       const saved = await tx.job.update({
         where: { id },
         data: updateData,
@@ -371,15 +418,16 @@ export class JobsService {
         },
       });
 
+      // Step 10: Return committed state
       return saved;
     }, JOB_MUTATION_TX_OPTIONS);
 
-    return this.toResponseDto(updated);
+    return mapJobToResponseDto(updated);
   }
 
   async archive(id: string, actor: SafeUser): Promise<JobResponseDto> {
     const archived = await this.prisma.$transaction(async (tx) => {
-      await this.lockJobRowForUpdate(tx, id);
+      await this.schedulingService.lockJobRowsForUpdate(tx, [id]);
 
       const existing = await tx.job.findUnique({
         where: { id },
@@ -416,16 +464,18 @@ export class JobsService {
       return saved;
     }, JOB_MUTATION_TX_OPTIONS);
 
-    return this.toResponseDto(archived);
+    return mapJobToResponseDto(archived);
   }
 
   async restore(id: string, actor: SafeUser): Promise<JobResponseDto> {
     const restored = await this.prisma.$transaction(async (tx) => {
-      await this.lockJobRowForUpdate(tx, id);
+      // Steps 2-3: Lock target job row first
+      await this.schedulingService.lockJobRowsForUpdate(tx, [id]);
 
+      // Steps 4-5: Reload job and active assignments
       const existing = await tx.job.findUnique({
         where: { id },
-        select: { id: true, archivedAt: true },
+        include: JOB_RESPONSE_INCLUDE,
       });
 
       if (!existing) {
@@ -434,6 +484,33 @@ export class JobsService {
 
       if (existing.archivedAt === null) {
         throw new ConflictException('Job is not archived');
+      }
+
+      // Steps 6-8: Restoring a non-completed assigned job re-activates its availability
+      // consumption, so lock assigned technicians in sorted UUID order and check overlaps.
+      if (
+        existing.status !== JobStatus.COMPLETED &&
+        existing.assignments.length > 0
+      ) {
+        const activeTechIds = existing.assignments.map(
+          (assignment) => assignment.technician.id,
+        );
+        await this.schedulingService.lockTechnicianRowsForUpdate(
+          tx,
+          activeTechIds,
+        );
+
+        const currentActiveAssignments = await tx.jobAssignment.findMany({
+          where: { jobId: id, unassignedAt: null },
+          select: { technicianId: true },
+        });
+
+        await this.schedulingService.assertNoScheduleConflicts(tx, {
+          technicianIds: currentActiveAssignments.map((a) => a.technicianId),
+          scheduledStartAt: existing.scheduledStartAt,
+          estimatedDurationMinutes: existing.estimatedDurationMinutes,
+          excludeJobId: id,
+        });
       }
 
       const saved = await tx.job.update({
@@ -456,20 +533,7 @@ export class JobsService {
       return saved;
     }, JOB_MUTATION_TX_OPTIONS);
 
-    return this.toResponseDto(restored);
-  }
-
-  private async lockJobRowForUpdate(
-    tx: Prisma.TransactionClient,
-    jobId: string,
-  ): Promise<void> {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id" FROM "jobs" WHERE "id" = ${jobId}::uuid FOR UPDATE
-    `;
-
-    if (rows.length === 0) {
-      throw new NotFoundException('Job not found');
-    }
+    return mapJobToResponseDto(restored);
   }
 
   private parseIsoDateOrThrow(raw: string, fieldName: string): Date {
@@ -478,33 +542,5 @@ export class JobsService {
       throw new BadRequestException(`${fieldName} is not a valid date`);
     }
     return parsed;
-  }
-
-  private toResponseDto(job: JobWithRelations): JobResponseDto {
-    return {
-      id: job.id,
-      customerName: job.customerName,
-      siteAddress: job.siteAddress,
-      description: job.workDescription,
-      priority: job.priority,
-      scheduledStartAt: job.scheduledStartAt.toISOString(),
-      estimatedDurationMinutes: job.estimatedDurationMinutes,
-      status: job.status,
-      scheduleVersion: job.scheduleVersion,
-      completionNote: job.completionNote,
-      completedAt: job.completedAt ? job.completedAt.toISOString() : null,
-      archivedAt: job.archivedAt ? job.archivedAt.toISOString() : null,
-      createdAt: job.createdAt.toISOString(),
-      updatedAt: job.updatedAt.toISOString(),
-      createdBy: {
-        id: job.createdBy.id,
-        name: job.createdBy.name,
-      },
-      assignedTechnicians: job.assignments.map((assignment) => ({
-        id: assignment.technician.id,
-        name: assignment.technician.name,
-        assignedAt: assignment.assignedAt.toISOString(),
-      })),
-    };
   }
 }
