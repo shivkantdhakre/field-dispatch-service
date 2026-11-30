@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status key:** Throughout this document, **Implemented (Sessions 1–2.1)** describes components built and verified in code, while **Planned (Sessions 3–6)** describes the designed architecture for upcoming sessions.
+> **Status key:** Throughout this document, **Implemented (Sessions 1–2.2)** describes components built and verified in code, while **Planned (Sessions 3–6)** describes the designed architecture and deployment-specific settings.
 
 ---
 
@@ -37,10 +37,10 @@ flowchart LR
 ## 2. Moving Pieces and Responsibilities
 
 ### Frontend & BFF (`apps/web`)
-- **Implemented (Sessions 1–2.1):**
+- **Implemented (Sessions 1–2.2):**
   - Next.js 15 App Router workspace with React 19, Tailwind CSS v4, and ESLint 9 flat config.
-  - Server-only environment helper ([`server-env.ts`](../apps/web/src/lib/server-env.ts)) validating `BACKEND_API_URL`, `APP_ORIGIN`, `JWT_ACCESS_TTL`, `BFF_CLIENT_IP_SECRET`, and `APP_TIMEZONE` (HTTPS required for non-loopback `production` URLs; pathless origin check on `APP_ORIGIN`) without exposing secrets via `NEXT_PUBLIC_*`.
-  - Per-instance BFF login IP pre-check ([`rate-limit-bff.ts`](../apps/web/src/lib/rate-limit-bff.ts)) and HMAC-signed client-IP forwarding headers ([`bff.ts`](../apps/web/src/lib/bff.ts)) so trusted BFF callers forward verified client IPs to the API while forged `X-Forwarded-For` headers are ignored.
+  - Server-only environment helper ([`server-env.ts`](../apps/web/src/lib/server-env.ts)) failing closed in `production` (no `localhost`, TTL, or secret defaults) and strictly validating `BACKEND_API_URL`, `APP_ORIGIN`, `JWT_ACCESS_TTL` (identical duration parser to API), `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, `LOGIN_RATE_LIMIT_HMAC_SECRET` (distinct >= 32-char secrets), and `TRUST_PROXY_HOPS` without exposing secrets via `NEXT_PUBLIC_*`. Non-loopback production URLs require `https://`; local `production`-mode `next start` against loopback HTTP requires explicit `ALLOW_LOOPBACK_HTTP_IN_PRODUCTION=true`.
+  - Per-instance BFF login IP pre-check ([`rate-limit-bff.ts`](../apps/web/src/lib/rate-limit-bff.ts)) resolving client IP from Vercel edge headers when `VERCEL=1` or right-to-left behind documented `TRUST_PROXY_HOPS` hops (`0` default ignores arbitrary `X-Forwarded-For` / `X-Real-IP` headers), paired with HMAC-signed `x-bff-client-ip` / `x-bff-timestamp` forwarding headers ([`bff.ts`](../apps/web/src/lib/bff.ts)).
   - Explicit same-origin BFF route handlers (no wildcard proxy):
     - `POST /api/auth/login`
     - `GET /api/auth/me`
@@ -55,20 +55,20 @@ flowchart LR
   - Dashboard KPI cards, breakdowns, 14-day chart, bulk assignment dialog, CSV download trigger, and running-late alerts view with nav count badge.
 
 ### Backend (`apps/api`)
-- **Implemented (Sessions 1–2.1):**
-  - NestJS 11 bootstrap ([`main.ts`](../apps/api/src/main.ts)) with global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), disabled `x-powered-by`, **no browser CORS headers** (`Access-Control-Allow-Origin` omitted so browser JS cannot call NestJS cross-origin and bypass BFF cookie isolation), and shutdown hooks.
+- **Implemented (Sessions 1–2.2):**
+  - NestJS 11 bootstrap ([`main.ts`](../apps/api/src/main.ts)) + [`proxy-trust.ts`](../apps/api/src/common/config/proxy-trust.ts) configuring global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), disabling `x-powered-by`, **emitting no browser CORS headers**, and setting Express `trust proxy` explicitly to `false` (default `TRUST_PROXY_HOPS=0`), a bounded hop integer (`1..10`), or a `net.BlockList` CIDR/IP predicate (`TRUST_PROXY_CIDRS` with `::ffff:` IPv4 normalization)—never `app.set('trust proxy', true)`.
   - Global `AllExceptionsFilter` ([`all-exceptions.filter.ts`](../apps/api/src/common/filters/all-exceptions.filter.ts)) emitting `x-request-id` correlation headers, mapping `HttpException` and Prisma error codes (`P2002` -> `409`, `P2003` -> `400`, `P2025` -> `404`), and logging sanitised structured JSON (`statusCode`, `method`, `path`, safe error class/code) without leaking raw `exception.message`, DB URLs, or bearer tokens.
-  - Global `ConfigModule` ([`env.config.ts`](../apps/api/src/common/config/env.config.ts)) strictly validating `API_PORT`, `DATABASE_URL`, `APP_TIMEZONE`, `JWT_ACCESS_SECRET` (>= 32 chars, non-placeholder), `JWT_ACCESS_TTL` (strict format, no silent fallback), `BFF_CLIENT_IP_SECRET` (>= 32 chars, non-placeholder), and `APP_ORIGIN` (HTTPS required for non-loopback `production` URLs).
-  - `PrismaModule`, `HealthModule` (`@Public()` `GET /health`), `UsersModule`, `AuthModule` (`POST /auth/login` protected by PostgreSQL-backed `LoginRateLimitGuard`, `GET /auth/me`, `POST /auth/logout`), and `JobsModule` (`POST /jobs`, `GET /jobs`, `GET /jobs/:id`, `PATCH /jobs/:id`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore`).
+  - Global `ConfigModule` ([`env.config.ts`](../apps/api/src/common/config/env.config.ts)) failing closed in `production` (requiring `DATABASE_URL`, `APP_ORIGIN`, `APP_TIMEZONE`, `JWT_ACCESS_TTL`, `JWT_ACCESS_SECRET`, `BFF_CLIENT_IP_SECRET`, and `LOGIN_RATE_LIMIT_HMAC_SECRET` with distinct >= 32-char secrets and explicit proxy-trust validation).
+  - `PrismaModule`, `HealthModule` (`@Public()` `GET /health`), `UsersModule`, `AuthModule` (`POST /auth/login` protected by PostgreSQL-backed `LoginRateLimitGuard` using dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`, `GET /auth/me`, `POST /auth/logout`), and `JobsModule` (`POST /jobs`, `GET /jobs`, `GET /jobs/:id`, `PATCH /jobs/:id`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore`).
   - Global `JwtAuthGuard` (all routes authenticated unless marked `@Public()`) and `RolesGuard` (`@Roles(...)`).
 - **Planned (Sessions 3–6):**
   - `AssignmentsModule` (10-step scheduling concurrency transactions), `PartsModule`, `EventsModule` (read/note endpoints), `DashboardModule`, `AlertsModule`, and CSV dispatch export.
 
 ### Database (`PostgreSQL`)
-- **Implemented (Sessions 1–2.1):**
+- **Implemented (Sessions 1–2.2):**
   - Docker Compose `postgres:17-alpine` with persistent volume `field_service_dispatch_postgres_data`.
   - Three applied migrations (`20261201000000_init`, `20261201010000_strengthen_constraints_and_indexes`, `20261201020000_add_login_rate_limits`) and non-destructive, production-guarded demo user seed ([`seed.ts`](../apps/api/prisma/seed.ts)).
-  - Isolated test DB harness ([`test-db.ts`](../apps/api/test/helpers/test-db.ts)) enforcing `_test` DB names, blocking production hosts/keywords and `NODE_ENV=production`, and checking `current_database()` before truncation.
+  - Isolated test DB harness ([`test-db.ts`](../apps/api/test/helpers/test-db.ts)) requiring `_test` DB names, exact remote hostname allowlisting (`ALLOW_REMOTE_TEST_DB=true` + `TEST_DATABASE_ALLOWED_HOSTS`, no wildcards or production host patterns), `NODE_ENV !== 'production'`, live PostgreSQL identity & least-privilege role verification (`current_database()`, `current_user`, `!rolsuper`, `!rolcreatedb`, `!rolcreaterole`, `!pg_is_in_recovery()` while tolerating pooler/NAT `inet_server_addr()` differences), plus external local provisioning script [`provision-local-test-db.ts`](../apps/api/prisma/provision-local-test-db.ts).
 
 ---
 
@@ -84,19 +84,27 @@ flowchart LR
 
 ## 4. Implemented Authentication, BFF & Authorization Architecture
 
-Because Vercel (`apps/web`) and Render (`apps/api`) sit on separate domains, cross-site third-party cookies are fragile and `localStorage` tokens expose credentials to XSS. Sessions 2–2.1 implement and harden the same-origin Next.js BFF boundary:
+Because Vercel (`apps/web`) and Render (`apps/api`) sit on separate domains, cross-site third-party cookies are fragile and `localStorage` tokens expose credentials to XSS. Sessions 2–2.2 implement and harden the same-origin Next.js BFF boundary:
 
-### A. Login, Cookie Issuance & Multi-Layer Rate Limiting
+### A. Login, Cookie Issuance & Three-Layer Rate Limiting
 1. Browser submits email/password to `POST /api/auth/login` on `apps/web`.
-2. BFF (`apps/web/src/lib/bff.ts`) verifies same-origin (`Origin` header, or `Referer` fallback, must exactly match `APP_ORIGIN`; otherwise returns `403`).
-3. BFF (`rate-limit-bff.ts`) runs a fast per-instance IP pre-check (**5 attempts / 60s**) using trusted client IP resolution, signs `x-bff-client-ip` + `x-bff-timestamp` (<= 30s skew) with `BFF_CLIENT_IP_SECRET` (`HMAC-SHA256`), and forwards `{ email, password }` server-to-server to NestJS `POST /auth/login` (`cache: 'no-store'`, never forwarding browser cookies).
-4. NestJS `LoginRateLimitGuard` ignores untrusted `X-Forwarded-For` headers (unless `TRUST_PROXY_HOPS` explicitly configures proxy hops), verifies the HMAC-signed BFF IP header, and calls `LoginRateLimitService` against PostgreSQL `login_rate_limits`:
-   - Enforces **5 attempts per 60 seconds** per HMAC-hashed IP key (`ip:<clientIp>`) **and** per HMAC-hashed account key (`acct:<normalizedEmail>`).
-   - Uses atomic `INSERT ... ON CONFLICT DO UPDATE` so distributed API replicas share rate-limit state without Redis, returning `429 Too Many Requests` with `Retry-After` on excess requests.
-5. `AuthService` normalizes email (`trim().toLowerCase()`), verifies Argon2id hash (running a dummy Argon2id verify on unknown emails to equalize timing), checks `isActive === true`, and rejects invalid/unknown/inactive credentials uniformly with HTTP `401`.
-6. NestJS returns `{ accessToken, user }` (`sub` claim only, `15m` TTL, `HS256`, `iss`, `aud`).
-7. BFF strips `accessToken` from the browser response JSON (`{ user }` only) and writes `fsd_access_token` as **`HttpOnly`**, **`Secure`** (when `NODE_ENV === 'production'`), **`SameSite=Lax`**, **`Path=/`**, `maxAge` aligned with `JWT_ACCESS_TTL`.
-8. **Direct API Security Boundary:** NestJS emits **no** `Access-Control-Allow-Origin` headers, blocking cross-origin browser JS calls (`fetch`/`XHR`). Non-browser callers reaching the API URL directly can only invoke `@Public()` routes (`GET /health`, PostgreSQL-rate-limited `POST /auth/login`) or present valid `Authorization: Bearer` tokens verified via global `JwtAuthGuard` + `RolesGuard`.
+2. BFF ([`bff.ts`](../apps/web/src/lib/bff.ts)) enforces fail-closed server env (`validateWebServerEnv()`) and verifies same-origin (`Origin` header, or `Referer` fallback, must exactly match `APP_ORIGIN`; otherwise returns `403`).
+3. BFF ([`rate-limit-bff.ts`](../apps/web/src/lib/rate-limit-bff.ts)) resolves client IP from Vercel edge headers (`x-vercel-forwarded-for` / `x-real-ip` when `VERCEL=1`, per Vercel header docs) or right-to-left behind `TRUST_PROXY_HOPS` (`0` default ignores arbitrary `X-Forwarded-For`), runs a **Layer 1 per-instance in-memory check** (`5 req / 60s`), signs `x-bff-client-ip` + `x-bff-timestamp` (<= 30s skew) using **`BFF_CLIENT_IP_SECRET`** (`HMAC-SHA256`), and forwards `{ email, password }` server-to-server to NestJS `POST /auth/login` (`cache: 'no-store'`).
+4. NestJS [`LoginRateLimitGuard`](../apps/api/src/auth/guards/login-rate-limit.guard.ts) verifies the signed BFF client IP (`timingSafeEqual` on hex HMAC-SHA256 digests + strict IP syntax check). If absent or invalid, it falls back strictly to Express `req.ip || req.socket?.remoteAddress || 'unknown'`, governed by `TRUST_PROXY_HOPS` (default `0` -> `trust proxy = false`) or `TRUST_PROXY_CIDRS`. Arbitrary `X-Forwarded-For` headers never override a verified BFF identity and are ignored when proxy trust is disabled.
+5. [`LoginRateLimitService`](../apps/api/src/auth/login-rate-limit.service.ts) enforces **Layer 2 authoritative shared PostgreSQL rate limiting** (`login_rate_limits`):
+   - Hashes `ip:<clientIp>` and `acct:<normalizedEmail>` using **`LOGIN_RATE_LIMIT_HMAC_SECRET`** (dedicated key separate from `JWT_ACCESS_SECRET` and `BFF_CLIENT_IP_SECRET`; rotating the secret invalidates existing temporary buckets cleanly without altering user tables).
+   - Executes atomic `INSERT ... ON CONFLICT DO UPDATE` enforcing **5 attempts / 60s** per IP and per account across scaled API instances without Redis, setting `Retry-After` on `429 Too Many Requests`.
+6. **Layer 3 provider/edge protection (Deployment-specific):** Vercel Edge Firewall and Render's reverse proxy provide infrastructure-level edge throttling ahead of application containers. Note: Render routes traffic through its internal reverse proxy and appends visitor IPs to `X-Forwarded-For`, whereas Render does not publish immutable static internal proxy IP ranges for all plans—exact `TRUST_PROXY_HOPS` / `TRUST_PROXY_CIDRS` values on Render vs. direct access must be verified against the active deployment topology before enabling proxy trust on NestJS.
+7. `AuthService` normalizes email (`trim().toLowerCase()`), verifies Argon2id hash (running a dummy Argon2id verify on unknown emails to equalize timing), checks `isActive === true`, and rejects invalid/unknown/inactive credentials uniformly with HTTP `401`.
+8. NestJS returns `{ accessToken, user }` (`sub` claim only, `15m` TTL, `HS256`, `iss`, `aud`).
+9. BFF strips `accessToken` from the browser response JSON (`{ user }` only) and writes `fsd_access_token` as **`HttpOnly`**, **`Secure`** (when `NODE_ENV === 'production'`), **`SameSite=Lax`**, **`Path=/`**, `maxAge` aligned identically with validated `JWT_ACCESS_TTL`.
+10. **Direct API Security Boundary:** NestJS emits **no** `Access-Control-Allow-Origin` headers, blocking cross-origin browser JS calls (`fetch`/`XHR`). Non-browser callers reaching the API URL directly can only invoke `@Public()` routes (`GET /health`, PostgreSQL-rate-limited `POST /auth/login`) or present valid `Authorization: Bearer` tokens verified via global `JwtAuthGuard` + `RolesGuard`.
+
+### E. Mandatory Production Secrets Contract
+Production startup fails closed in both API ([`env.config.ts`](../apps/api/src/common/config/env.config.ts)) and BFF ([`server-env.ts`](../apps/web/src/lib/server-env.ts)) unless all required values are configured without placeholders or secret reuse (`>= 32` chars per secret):
+- **Shared across BFF & API:** `APP_ORIGIN`, `JWT_ACCESS_TTL`, `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, `LOGIN_RATE_LIMIT_HMAC_SECRET`
+- **API-only:** `DATABASE_URL`, `JWT_ACCESS_SECRET`, optional `TRUST_PROXY_HOPS` (default `0`) / `TRUST_PROXY_CIDRS` (mutually exclusive)
+- **BFF-only:** `BACKEND_API_URL` (server-side only; never `NEXT_PUBLIC_`)
 
 ### B. Authenticated Request & JWT Validation Flow
 1. Browser calls same-origin `/api/...` (sending `fsd_access_token` cookie automatically) or loads SSR pages (`getCurrentUser()` reads `cookies()`).

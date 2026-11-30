@@ -135,3 +135,31 @@
 - **Stateless JWT revocation:** Short-lived JWTs (`15m` default) validate `user.isActive` against PostgreSQL per request, but explicit per-token revocation on logout (`POST /auth/logout` clears the browser cookie only) remains unimplemented.
 - **BFF IP limiter scope:** `rate-limit-bff.ts` is per-instance in memory; durable cross-instance throttling lives in PostgreSQL `login_rate_limits` on the NestJS API, and Vercel->Render client-IP accuracy relies on `TRUST_PROXY_HOPS` / platform headers + `BFF_CLIENT_IP_SECRET` in deployed hosting.
 - **Session 3–6 scope:** Technician scheduling, 10-step assignment locking, status lifecycle transitions, parts recording, timeline UI, dashboard metrics, bulk assign, CSV export, and late alerts remain deferred to Sessions 3–6.
+
+---
+
+## 6. Session 2.2: Final Configuration Hardening, Database Safety & Deployment Readiness
+
+### Estimated vs. Actual Time
+- **Session 2.2 estimated time:** ~1.5 hours
+- **Session 2.2 actual time spent:** _To be filled in by author_
+
+### Remaining Issues Closed
+- `ALLOW_REMOTE_TEST_DB=true` previously permitted remote `_test` databases without an exact hostname allowlist, automated tests ran using the privileged `dispatch` superuser/owner role (`CREATE DATABASE` inside Jest hooks), and `truncateAllTables()` checked `current_database()` without checking role privileges or recovery status.
+- Express proxy trust in NestJS was undocumented (`TRUST_PROXY_HOPS` unimplemented in `env.config.ts`/`main.ts`), `rate-limit-bff.ts` used undocumented `TRUST_PROXY=true` with left-most IP selection, and `BFF_CLIENT_IP_SECRET` was optional in production.
+- `env.config.ts` and `server-env.ts` fell back to `http://localhost:3000`, `15m`, and `Asia/Kolkata` in `NODE_ENV=production` when env vars were omitted, and `LoginRateLimitService` reused `JWT_ACCESS_SECRET` for key hashing.
+
+### Corrections Implemented
+- **Test DB Isolation & Least-Privilege Role (`apps/api/test/helpers/test-db.ts`, `apps/api/prisma/provision-local-test-db.ts`):** Added `ALLOW_REMOTE_TEST_DB=true` + exact `TEST_DATABASE_ALLOWED_HOSTS` matching (no wildcards, no prod host patterns, no automatic remote derivation), removed automatic privileged DB creation from Jest hooks, and added `queryAndVerifyLiveTestDatabaseIdentity` (`current_database()`, `current_user`, `inet_server_addr()`, `inet_server_port()`, `pg_is_in_recovery()`, `!rolsuper`, `!rolcreatedb`, `!rolcreaterole`) prior to preparation and `TRUNCATE`. Provisioned local `dispatch_test` role isolated from `field_service_dispatch`.
+- **Trusted Proxy Contract (`apps/api/src/common/config/proxy-trust.ts`, `main.ts`, `create-test-app.ts`, `rate-limit-bff.ts`):** Added validated `TRUST_PROXY_HOPS` (`0..10`, `0` default) and `TRUST_PROXY_CIDRS` (`net.BlockList` + `::ffff:` IPv4 normalization; mutually exclusive; never `trust proxy: true`), replaced `TRUST_PROXY=true` with `VERCEL=1` edge header handling and right-to-left `TRUST_PROXY_HOPS` parsing, and strengthened hex `timingSafeEqual` verification in `LoginRateLimitGuard`.
+- **Fail-Closed Production Env & Key Separation (`env.config.ts`, `server-env.ts`, `login-rate-limit.service.ts`, `login/route.ts`, `.env.example`):** Made `APP_ORIGIN`, `BACKEND_API_URL` (BFF), `JWT_ACCESS_TTL`, `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, and dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET` mandatory and strictly validated in `production` (no localhost/dev fallback; distinct >= 32-char secrets; `ALLOW_LOOPBACK_HTTP_IN_PRODUCTION=true` gate for local `next start`).
+
+### Tests Executed
+- **Unit & Parity Suites:** `env.config.spec.ts`, `all-exceptions.filter.spec.ts`, `test-db-safety.spec.ts`, and new `web-bff-security.spec.ts` (API/BFF TTL & origin parity, IPv6 loopback URLs, fail-closed prod secrets, proxy trust bounds, remote host allowlist, superuser/`CREATEDB`/`CREATEROLE` rejection, managed-pooler metadata acceptance, right-to-left BFF IP resolution).
+- **PostgreSQL Integration & Proxy E2E (`pnpm test` — 7 suites, 53 tests passed):** Verified `session2-hardening.e2e-spec.ts` (including dedicated HMAC key hashes, expired/invalid BFF signature rejection, live Express `TRUST_PROXY_HOPS=1` & `TRUST_PROXY_CIDRS` enforcement via `createTestApp`, and live PostgreSQL `dispatch_test` non-superuser identity), `auth-rbac-jobs.e2e-spec.ts`, and `seed-safety.e2e-spec.ts`.
+- **Live Runtime & Tooling:** `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, live `dist/main.js` production missing-secret startup refusal checks, live `dispatch_test` dev-DB block verification, live `next start` + `dist/main.js` HTTP/BFF checks, and `pnpm prisma:seed` all passed.
+
+### Actual Deployment Limitations & Final Status
+- **Cloud-provider verification boundary:** Vercel (`VERCEL=1`, `x-vercel-forwarded-for`) and Render reverse-proxy behavior were grounded against official provider documentation and verified locally via unit/E2E proxy simulations, **not** against live deployed Vercel/Render services in Session 2.2; actual `TRUST_PROXY_HOPS` / `TRUST_PROXY_CIDRS` must match the target deployment topology.
+- **No automated Chromium DOM runner:** Interactive frontend form rendering was verified through TypeScript/ESLint/`next build` and live HTTP/SSR requests rather than Playwright/Puppeteer.
+- **Final Status:** Complete (`PASS` locally; ready for Session 3 technician scheduling engine).

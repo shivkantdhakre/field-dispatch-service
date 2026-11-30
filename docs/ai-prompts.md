@@ -93,3 +93,25 @@ Requested targeted security and concurrency hardening of Session 2 before Sessio
 - **Live BFF rate-limit accounting during E2E check:** An initial live verification script asserted 5 additional failed logins after 1 successful login in the same 60s IP window; the 5th failure (6th total from that IP) returned `429` directly from `rate-limit-bff.ts` before hitting NestJS, confirming BFF pre-check + PostgreSQL throttling parity. Adjusted script to test 1 login + 4 failures + 6th `429`.
 - **Prisma schema field name vs. DTO field:** Corrected scratch E2E setup script from `description` to Prisma column/field `workDescription`.
 - **Verification results:** Confirmed `pnpm typecheck`, `pnpm lint`, `pnpm test` (6 suites, 38 tests passing), `pnpm build`, live `next start` + `apps/api/dist/main.js` security/concurrency verification, and idempotent `pnpm prisma:seed` all passed cleanly.
+
+---
+
+## 6. Session 2.2 — Final Configuration Hardening, Database Safety & Deployment Readiness
+
+### Prompt
+Requested closing final configuration, proxy-trust, secret-separation, and test-database safety gaps from the Session 2 review without introducing Session 3–6 domain features:
+1. Require `ALLOW_REMOTE_TEST_DB=true` + exact `TEST_DATABASE_ALLOWED_HOSTS` allowlisting (no wildcards/prod host patterns) and verify live PostgreSQL identity + least-privilege non-superuser role before `TRUNCATE` or migration, moving local test-DB creation outside ordinary Jest runs.
+2. Consult official Render and Vercel proxy header documentation and implement explicit `TRUST_PROXY_HOPS` (`0` default) / `TRUST_PROXY_CIDRS` proxy trust in NestJS bootstrap + Next.js BFF without blanket `trust proxy: true`.
+3. Make production environment configuration fail closed in both API and BFF (mandatory `APP_ORIGIN`, `BACKEND_API_URL`, `JWT_ACCESS_TTL`, `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, and dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`; zero silent localhost/dev fallbacks) and ensure identical JWT TTL parsing.
+4. Separate `LOGIN_RATE_LIMIT_HMAC_SECRET` from `JWT_ACCESS_SECRET` and `BFF_CLIENT_IP_SECRET` in `LoginRateLimitService`, update `.env.example` and docs, add full unit + PostgreSQL integration tests, and commit cleanly.
+
+### What was generated / changed
+- **Test DB & Provisioning:** Hardened `apps/api/test/helpers/test-db.ts` (`normalizeHostname`, `parseAllowedRemoteHosts`, `hasProductionHostPattern`, `queryAndVerifyLiveTestDatabaseIdentity`, `validateLiveTestDatabaseIdentity`), created external local provisioning script `apps/api/prisma/provision-local-test-db.ts` + `"test:provision-db"` script, provisioned least-privilege `dispatch_test` PostgreSQL role isolated from dev DB `field_service_dispatch`.
+- **Proxy Trust & Env Validation:** Created `apps/api/src/common/config/proxy-trust.ts` (`configureExpressProxyTrust`, `buildTrustedProxyPredicate` with `net.BlockList` + `::ffff:` normalization), updated `main.ts`, `create-test-app.ts`, `env.config.ts`, `server-env.ts`, `rate-limit-bff.ts`, `login/route.ts`, `.env.example`, and local ignored `.env`.
+- **Key Separation & Guard Hardening:** Updated `LoginRateLimitService` to hash with dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET` and tightened hex HMAC validation in `LoginRateLimitGuard`.
+- **Tests & Docs:** Updated `test-db-safety.spec.ts`, `env.config.spec.ts`, `session2-hardening.e2e-spec.ts`; added `apps/api/test/web-bff-security.spec.ts`; updated `docs/architecture.md`, `docs/schema.md`, `docs/decisions.md`, `docs/plan.md`, and `docs/ai-prompts.md` (preserving `SUBMISSION.md`'s honest checklist).
+
+### What was corrected & manually verified
+- **Vercel/Render proxy header lookup:** Checked official Render & Vercel reverse-proxy header behavior via web search so proxy docs reflect only verified behavior (`VERCEL=1` `x-vercel-forwarded-for`, Render `X-Forwarded-For` right-to-left caveats without inventing static IP ranges).
+- **Fixed Jest/ts-jest diagnostics:** Replaced `import type { NextRequest } from 'next/server'` in `rate-limit-bff.ts` with structural `HeaderReadableRequest` so `apps/api` Jest tests validate `apps/web` modules cleanly; explicitly typed `nodeEnv: string | undefined` in `server-env.ts` to match Next.js `NODE_ENV` union types; passed explicit `trustProxyHops`/`trustProxyCidrs` options into `createTestApp()` because `@nestjs/config`'s static `AppModule` decorator evaluates `.env` at import time.
+- **Verification results:** Passed `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (**7 suites, 53 tests passing** using least-privilege `dispatch_test`), `pnpm build`, live `dist/main.js` missing-secret startup rejection, live `dispatch_test` dev-DB block check, live `next start` + API HTTP verification, and idempotent `pnpm prisma:seed`.

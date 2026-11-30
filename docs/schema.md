@@ -5,7 +5,7 @@ This document describes the PostgreSQL relational schema defined in [`apps/api/p
 2. [`apps/api/prisma/migrations/20261201010000_strengthen_constraints_and_indexes/migration.sql`](../apps/api/prisma/migrations/20261201010000_strengthen_constraints_and_indexes/migration.sql)
 3. [`apps/api/prisma/migrations/20261201020000_add_login_rate_limits/migration.sql`](../apps/api/prisma/migrations/20261201020000_add_login_rate_limits/migration.sql)
 
-> **Session 2 & 2.1 Schema Note:** Session 2 required no schema changes beyond the Session 1 tables (`users`, `jobs`, `job_assignments`, `part_usages`, `job_events`, `late_alert_dismissals`). Session 2.1 added an operational **`login_rate_limits`** table (additive migration #3) to enforce persistent, cross-instance login throttling inside PostgreSQL without introducing Redis.
+> **Session 2, 2.1 & 2.2 Schema Note:** Session 2 required no schema changes beyond Session 1 tables (`users`, `jobs`, `job_assignments`, `part_usages`, `job_events`, `late_alert_dismissals`). Session 2.1 added an operational **`login_rate_limits`** table (additive migration #3). **Session 2.2 introduced zero schema changes or new migrations**; only key derivation (`LOGIN_RATE_LIMIT_HMAC_SECRET`) and test-database role isolation evolved.
 
 ---
 
@@ -106,12 +106,14 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 ### `login_rate_limits`
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Purpose |
 |---|---|---|---|---|
-| `key_hash` | `VARCHAR(64)` | No | PK | HMAC-SHA256 hex digest of normalized rate-limit key (`ip:<clientIp>` or `acct:<email>`) |
+| `key_hash` | `VARCHAR(64)` | No | PK | HMAC-SHA256 hex digest of `ip:<clientIp>` or `acct:<email>` keyed with dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET` |
 | `window_started_at` | `TIMESTAMPTZ(6)` | No | — | Start instant of the active fixed rate-limit window |
 | `attempt_count` | `INTEGER` | No | `chk_login_rate_limits_positive_count` (`>= 1`) | Number of login attempts recorded in current window |
 | `expires_at` | `TIMESTAMPTZ(6)` | No | `chk_login_rate_limits_window_order` (`expires_at > window_started_at`), indexed | Window expiration instant used for reset and expired-row cleanup |
 
-**Concurrency & Retention (`LoginRateLimitService`):** Uses an atomic single-statement `INSERT INTO "login_rate_limits" ... ON CONFLICT ("key_hash") DO UPDATE` that resets `window_started_at`, `attempt_count`, and `expires_at` when `expires_at <= now`, and increments `attempt_count` otherwise. Expired rows (`expires_at <= now`) are periodically purged opportunistically (~20% of consumes) and via explicit `cleanupExpired()`.
+**Concurrency, Key Rotation & Retention (`LoginRateLimitService`):** Uses an atomic single-statement `INSERT INTO "login_rate_limits" ... ON CONFLICT ("key_hash") DO UPDATE` that resets `window_started_at`, `attempt_count`, and `expires_at` when `expires_at <= now`, and increments `attempt_count` otherwise. Keys use dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET` (isolated from `JWT_ACCESS_SECRET` and `BFF_CLIENT_IP_SECRET`); rotating the secret cleanly starts new rate-limit windows without exposing user identities or requiring row re-hashing, while expired entries (`expires_at <= now`) are purged opportunistically (~20% of calls) and via explicit `cleanupExpired()`.
+
+**Test Database Isolation & Least-Privilege Assumptions (`apps/api/test/helpers/test-db.ts`):** Automated test preparation and `TRUNCATE` execute only against validated `_test` databases with `NODE_ENV !== 'production'`, exact remote host allowlisting (`ALLOW_REMOTE_TEST_DB=true` + `TEST_DATABASE_ALLOWED_HOSTS` when non-local), and live verification via PostgreSQL catalog metadata (`current_database()`, `current_user`, `!rolsuper`, `!rolcreatedb`, `!rolcreaterole`, `!pg_is_in_recovery()`). Because managed proxies/poolers and Docker bridge NAT remap network endpoints (`inet_server_addr()` / `inet_server_port()`), host allowlisting happens at the connection-target level while live DB/role privileges are enforced against PostgreSQL itself. Dedicated test role provisioning (e.g., `dispatch_test` isolated from the dev DB via [`provision-local-test-db.ts`](../apps/api/prisma/provision-local-test-db.ts)) runs explicitly outside test suites.
 
 ---
 
@@ -141,7 +143,7 @@ All primary keys use `UUID` with `DEFAULT gen_random_uuid()`. All timestamps use
 6. **Valid rate-limit counters & windows:** `chk_login_rate_limits_positive_count` (`attempt_count >= 1`) and `chk_login_rate_limits_window_order` (`expires_at > window_started_at`).
 
 ### Enforced by Application Code
-- **Sessions 2–2.1 (Implemented):** Argon2id password verification, `is_active` validation on every request, RBAC (`DISPATCHER` vs. `TECHNICIAN`), technician scoping (`404` concealment), strict DTO whitelisting (`forbidNonWhitelisted`), row-level `SELECT ... FOR UPDATE` job locking + optional `expectedUpdatedAt` conflict checks (`409`), descriptive-only editing on `COMPLETED` jobs (`409` on schedule changes), `scheduleVersion` increments on non-completed schedule changes, archive/restore conflict checks, atomic `JobEvent` logging, and PostgreSQL-backed `ip:`/`acct:` login rate limiting.
+- **Sessions 2–2.2 (Implemented):** Argon2id password verification, `is_active` validation on every request, RBAC (`DISPATCHER` vs. `TECHNICIAN`), technician scoping (`404` concealment), strict DTO whitelisting (`forbidNonWhitelisted`), row-level `SELECT ... FOR UPDATE` job locking + optional `expectedUpdatedAt` conflict checks (`409`), descriptive-only editing on `COMPLETED` jobs (`409` on schedule changes), `scheduleVersion` increments on non-completed schedule changes, archive/restore conflict checks, atomic `JobEvent` logging, PostgreSQL-backed `ip:`/`acct:` login rate limiting with dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`, and live test-role capability checks.
 - **Sessions 3–5 (Planned):** Enforcing `users.role = 'TECHNICIAN'` and `is_active = true` on assignments, scheduling interval overlap checks (`FOR UPDATE` locking), lifecycle transitions, >= 1 part requirement on completion, bulk outcomes, and `APP_TIMEZONE` reporting.
 
 ---

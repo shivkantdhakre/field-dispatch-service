@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1, 2, and 2.1. Earlier entries remain intact; where Session 2.1 replaced or tightened a Session 2 implementation detail, a `**Later updated (Session 2.1):**` note is appended alongside the new decision entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, and 2.2. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
 
 ---
 
@@ -131,6 +131,7 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Additive PostgreSQL table `login_rate_limits` with single-statement atomic `INSERT ... ON CONFLICT DO UPDATE`, HMAC-SHA256-hashed `ip:<clientIp>` and `acct:<normalizedEmail>` buckets (`5 req / 60s`), `BFF_CLIENT_IP_SECRET` (`HMAC-SHA256` signed `x-bff-client-ip` + `x-bff-timestamp` with 30s skew limit) from Next.js BFF, ignoring spoofable `X-Forwarded-For` unless `TRUST_PROXY_HOPS` is configured, paired with an in-memory BFF per-instance IP pre-check (`rate-limit-bff.ts`).
 - **Rejected:** Introducing Redis solely for login throttling, or trusting raw `X-Forwarded-For` headers directly on NestJS.
 - **Why:** Shares IP and per-account throttle state atomically across scaled API replicas using existing PostgreSQL infrastructure while blocking both raw `X-Forwarded-For` spoofing and credential stuffing across rotating proxies.
+- **Later updated (Session 2.2):** Implemented bounded Express proxy trust (`TRUST_PROXY_HOPS` / `TRUST_PROXY_CIDRS`), aligned BFF proxy parsing (`rate-limit-bff.ts`), made `BFF_CLIENT_IP_SECRET` mandatory in production, and separated bucket hashing into dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET` (Decisions 22–24).
 
 ---
 
@@ -147,6 +148,7 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Require `_test` DB names in `test/helpers/test-db.ts` (falling back to derived `_test` when `TEST_DATABASE_URL` is omitted), refuse `NODE_ENV=production` and production-like hosts/DB names, verify `SELECT current_database()` ends with `_test` immediately prior to `TRUNCATE`, and restrict `seed.ts` so it blocks production unless `ALLOW_PRODUCTION_SEED=true`, skips `isActive: false` users, never overwrites existing active users, and never logs passwords.
 - **Rejected:** Running destructive `TRUNCATE` blindly against `DATABASE_URL` or silently overwriting/reactivating existing user rows during seeding.
 - **Why:** Eliminates accidental data loss in development or deployed databases during local testing and operational seed runs.
+- **Later updated (Session 2.2):** Added `ALLOW_REMOTE_TEST_DB=true` + exact `TEST_DATABASE_ALLOWED_HOSTS` allowlisting and live PostgreSQL role capability verification (`!rolsuper`, `!rolcreatedb`, `!rolcreaterole`, `!pg_is_in_recovery()`), moving test DB provisioning outside Jest execution (Decisions 20–21).
 
 ---
 
@@ -155,3 +157,52 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Align strict startup validation between `apps/api` and `apps/web` (strict `JWT_ACCESS_TTL` parsing with zero silent fallback, HTTPS requirement for non-loopback `NODE_ENV=production` `APP_ORIGIN` / `BACKEND_API_URL`, pathless `APP_ORIGIN`, 32+ char non-placeholder secrets), and emit `x-request-id` correlation headers with sanitised structured JSON logs (no raw `exception.message`, connection strings, or bearer tokens; dev-only redacted stacks) in `AllExceptionsFilter`.
 - **Rejected:** Silent default TTL coercion (`?? 900`) on invalid env config, HTTP non-loopback prod URLs, or logging unredacted Prisma/library exception messages containing SQL or secrets.
 - **Why:** Ensures fail-closed startup configuration across both tiers and traceable yet non-leaking incident diagnostics.
+- **Later updated (Session 2.2):** Removed remaining localhost/TTL/timezone/optional-secret fallbacks when `NODE_ENV=production` and added explicit `ALLOW_LOOPBACK_HTTP_IN_PRODUCTION=true` gating for local production-mode `next start` runs (Decision 23, Decision 24).
+
+---
+
+## Decision 20 — Exact Remote Test Host Allowlisting (`TEST_DATABASE_ALLOWED_HOSTS`)
+
+- **Chose:** Require `ALLOW_REMOTE_TEST_DB=true`, explicit `TEST_DATABASE_URL`, and an exact normalized hostname match in `TEST_DATABASE_ALLOWED_HOSTS` (rejecting wildcards, ports/paths, suffix spoofing, automatic remote derivation, and production hostname patterns) while keeping local loopback (`localhost`, `127.0.0.1`, `::1`) supported.
+- **Rejected:** Permitting any remote database solely because its name ends in `_test`, or allowing substring/wildcard domain matches.
+- **Why:** A `_test` suffix alone does not guarantee isolation from production clusters, and wildcard/substring host rules are vulnerable to hostname suffix spoofing.
+
+---
+
+## Decision 21 — Least-Privilege Test Database Role & External Provisioning
+
+- **Chose:** Verify live PostgreSQL metadata (`current_database()`, `current_user`, `inet_server_addr()`, `inet_server_port()`, `pg_is_in_recovery()`, `pg_roles`) prior to test preparation and `TRUNCATE`, rejecting superuser, `CREATEDB`, `CREATEROLE`, and standby/recovery roles, while keeping privileged test DB/role provisioning (`dispatch_test` via `provision-local-test-db.ts`) strictly outside test execution.
+- **Rejected:** Connecting tests with the cluster superuser/app-owner role or automatically running `CREATE DATABASE` against `/postgres` inside Jest hooks.
+- **Why:** Prevents test code from accessing development/production schemas or performing cluster-wide mutations even if misconfigured, while tolerating legitimate IP/port differences introduced by managed PostgreSQL poolers or Docker bridge NAT.
+
+---
+
+## Decision 22 — Explicit Bounded Reverse-Proxy Trust (`TRUST_PROXY_HOPS` & `TRUST_PROXY_CIDRS`)
+
+- **Chose:** Disable Express `trust proxy` by default (`TRUST_PROXY_HOPS=0`), optionally accept a bounded integer (`1..10`) or validated non-wildcard CIDR/IP allowlist via `TRUST_PROXY_CIDRS` (`net.BlockList` with `::ffff:` IPv4 normalization; mutually exclusive with hops > 0), and align Next.js BFF IP resolution (`rate-limit-bff.ts`) with Vercel edge headers (`VERCEL=1`) or right-to-left `TRUST_PROXY_HOPS` parsing rather than trusting raw `X-Forwarded-For` left-most entries or `app.set('trust proxy', true)`.
+- **Rejected:** Blanket `app.set('trust proxy', true)`, undocumented `TRUST_PROXY=true`, or hardcoding unverified Render/Vercel proxy IP ranges.
+- **Why:** Prevents direct callers from spoofing client IP rate-limit buckets via arbitrary `X-Forwarded-For` headers without inventing or assuming unstable cloud provider edge ranges.
+
+---
+
+## Decision 23 — Mandatory Production BFF Signing Secret (`BFF_CLIENT_IP_SECRET`)
+
+- **Chose:** Require `BFF_CLIENT_IP_SECRET` (`>= 32` chars, non-placeholder, distinct from `JWT_ACCESS_SECRET` and `LOGIN_RATE_LIMIT_HMAC_SECRET`) to be explicitly configured in both NestJS API and Next.js BFF whenever `NODE_ENV=production`, while allowing omitted/local config in non-production.
+- **Rejected:** Leaving `BFF_CLIENT_IP_SECRET` optional in production (which would silently drop signed client-IP forwarding if omitted on Vercel or Render).
+- **Why:** Guarantees BFF-to-API client identity authentication fails closed in deployed environments.
+
+---
+
+## Decision 24 — Separate Login Rate-Limit HMAC Secret (`LOGIN_RATE_LIMIT_HMAC_SECRET`)
+
+- **Chose:** Hash `ip:<clientIp>` and `acct:<normalizedEmail>` buckets in `login_rate_limits` using dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET` (`>= 32` chars, distinct from `JWT_ACCESS_SECRET` and `BFF_CLIENT_IP_SECRET`, mandatory in production, ephemeral process-local key in non-prod only when omitted), accepting that rotating the secret resets temporary rate-limit windows cleanly without re-hashing or mapping old hashes to user identities.
+- **Rejected:** Reusing `JWT_ACCESS_SECRET` for rate-limit key derivation, or adding Redis solely for ephemeral throttling counters.
+- **Why:** Eliminates unnecessary cryptographic key reuse across JWT signing, BFF IP authentication, and PostgreSQL rate-limit storage.
+
+---
+
+## Decision 25 — Production Configuration Fail-Closed (No Silent Localhost/Default Inheritance)
+
+- **Chose:** Refuse `NODE_ENV=production` startup/runtime execution unless `DATABASE_URL` (API), `BACKEND_API_URL` (BFF), `APP_ORIGIN`, `JWT_ACCESS_SECRET` (API), `JWT_ACCESS_TTL`, `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, and `LOGIN_RATE_LIMIT_HMAC_SECRET` are explicitly valid, with non-loopback `https://` enforcement and explicit `ALLOW_LOOPBACK_HTTP_IN_PRODUCTION=true` opt-in for local `next start` checks.
+- **Rejected:** Silently falling back to `http://localhost:3000`, `15m`, or `Asia/Kolkata` in production mode.
+- **Why:** Prevents misconfigured cloud deployments from booting with development origins or weak defaults.
