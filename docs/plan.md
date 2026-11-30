@@ -54,8 +54,49 @@
 
 ### Time Tracking
 - **Session 1 estimated time:** ~2 hours
-- **Session 1 actual time spent:** _To be filled in by author_
+- **Session 1 actual time spent:** 1 hour 54 minutes
 
 ### What Remains Blocked / Moves to Session 2
 - **Blocked items:** None. All Session 1 verification checks pass.
-- **Session 2 scope:** Password hashing, `AuthModule` + Next.js BFF cookie proxy, RBAC guards, `JobsModule` CRUD/archive/restore, and server-side queue search/filter/sort/pagination.
+- **Session 2 scope:** Delivered below.
+
+---
+
+## 4. Session 2: Authentication, RBAC & Core Job Management
+
+### Estimated vs. Actual Time
+- **Session 2 estimated time:** ~2.5 hours
+- **Session 2 actual time spent:** _To be filled in by author_
+
+### Features Implemented
+- **Demo user provisioning:** Idempotent [`apps/api/prisma/seed.ts`](../apps/api/prisma/seed.ts) using `SEED_*` env vars, Argon2id hashing, email normalization, and role-conflict rejection; no public registration.
+- **NestJS Auth & RBAC (`apps/api`):**
+  - `UsersModule` / `UsersService` and `AuthModule` (`POST /auth/login` with `@Throttle` 5/min per IP, `GET /auth/me`, `POST /auth/logout`).
+  - `JwtStrategy` (`HS256`, `iss`/`aud`, `sub` claim + live PostgreSQL `isActive` & `role` reload per request), global `JwtAuthGuard` with explicit `@Public()` opt-out (`HealthController`, `AuthController.login`), global `RolesGuard` (`@Roles()`), and global `AllExceptionsFilter`.
+  - Startup validation in `env.config.ts` requiring strong `JWT_ACCESS_SECRET`, `JWT_ACCESS_TTL`, `APP_ORIGIN`, `DATABASE_URL`, and `APP_TIMEZONE`.
+- **Job Management API (`JobsModule`):**
+  - `POST /jobs` (`DISPATCHER` only; forces `UNASSIGNED`, `scheduleVersion = 1`, `createdById` from actor; transactional `JOB_CREATED` event).
+  - `GET /jobs` (server-side pagination `page`/`pageSize`; `DISPATCHER` gets active queue or `includeArchived=true`; `TECHNICIAN` scoped strictly by active `JobAssignment`).
+  - `GET /jobs/:id` (`DISPATCHER` views any; `TECHNICIAN` receives `404` for unassigned jobs).
+  - `PATCH /jobs/:id` (`DISPATCHER` only; strict field whitelist; increments `scheduleVersion` only when scheduled start instant or duration changes; transactional `JOB_UPDATED` event with before/after diff).
+  - `POST /jobs/:id/archive` and `POST /jobs/:id/restore` (`DISPATCHER` only; atomic `JOB_ARCHIVED` / `JOB_RESTORED` events; `409` on invalid archive state).
+- **Next.js BFF & UI (`apps/web`):**
+  - Server-only `BACKEND_API_URL` env loader, explicit BFF route handlers (`/api/auth/*`, `/api/jobs*`), `HttpOnly`/`SameSite=Lax`/`Path=/` cookie handling (token never sent to browser JS), exact `Origin`/`Referer` CSRF verification, `no-store` caching.
+  - `/login`, responsive role-aware `AppShell` + `/dashboard`, `/jobs` (server-paginated list, archive toggle, role-filtered actions), `/jobs/new`, `/jobs/[id]`, `/jobs/[id]/edit`.
+
+### Features Tested
+- Unit tests (`env.config.spec.ts`): 4 passed (valid config, weak/placeholder secret rejection, invalid timezone rejection, TTL parser).
+- PostgreSQL integration & E2E tests (`auth-rbac-jobs.e2e-spec.ts` against isolated `field_service_dispatch_test` DB): 12 passed covering login, Argon2id, generic error uniformity, 5/min rate limiting (`429`), missing/invalid/expired JWT, post-token deactivation, dispatcher vs. technician RBAC, technician `404` concealment, forged query/body fields, create/list/detail/edit/archive/restore, `scheduleVersion` instant comparison, transaction rollback on failed event insert, and live `trg_job_events_append_only` trigger rejection.
+- Live Next.js BFF + SSR end-to-end checks: verified `/health` (`200`), unauthenticated `/jobs` redirect (`307` -> `/login`), cross-origin CSRF rejection (`403`), BFF login `HttpOnly` cookie issuance without `accessToken` in JSON (`200`), `/api/auth/me`, `/api/jobs` CRUD/archive/restore, SSR `/dashboard`, `/jobs/new`, `/jobs/[id]`, `/jobs/[id]/edit`, logout cookie clearing (`204`), and technician BFF `403` enforcement.
+- Full workspace `pnpm typecheck`, `pnpm lint`, `pnpm prisma:validate`, `pnpm prisma:seed` (twice for idempotency), and `pnpm build` passed.
+
+### Unexpected Problems
+- Jest's default 5s hook timeout triggered during isolated test-DB `prisma migrate deploy` + Argon2id setup (`testTimeout: 30000` resolved cleanly).
+- NestJS `ThrottlerGuard` runs before DTO validation, so invalid login payloads count toward the 5/min IP limit; adjusted test attempt accounting accordingly.
+- Next.js (`apps/web`) does not load monorepo root `../../.env` automatically, requiring a server-only fallback loader in `apps/web/src/lib/server-env.ts`.
+
+### Deferred to Later Sessions
+- **Session 3:** Technician assignment/reassignment APIs, 10-step concurrency-safe scheduling overlap checks, schedule-change conflict check hook in `JobsService.update`, technician list/assignment UI.
+- **Session 4:** Job lifecycle transitions (`EN_ROUTE`, `ON_SITE`, `COMPLETED`), parts recording, completion requirements, full timeline UI.
+- **Session 5:** Search/filter/sort on `/jobs`, bulk assignment, CSV dispatch sheet export, dashboard KPIs/14-day chart, running-late alerts & badge.
+- **Session 6:** Full demo dataset seeding, Vercel/Render/managed PG deployment, completed `SUBMISSION.md`.
