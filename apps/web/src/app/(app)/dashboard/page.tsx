@@ -31,23 +31,31 @@ export default async function DashboardPage() {
           </h2>
           <p className="mt-1.5 text-sm text-slate-600">
             {isDispatcher
-              ? 'Create, review, edit, archive, and restore service jobs across the operations queue.'
-              : 'View service jobs currently assigned to your account.'}
+              ? 'Create, review, edit, archive, restore, and assign technicians to service jobs without scheduling conflicts.'
+              : 'View active service jobs currently assigned to your account.'}
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <Link
-              href="/jobs"
+              href={isDispatcher ? '/jobs' : '/my-jobs'}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
             >
               {isDispatcher ? 'Open All Jobs' : 'View My Jobs'}
             </Link>
             {isDispatcher ? (
-              <Link
-                href="/jobs/new"
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                Create Job
-              </Link>
+              <>
+                <Link
+                  href="/jobs/new"
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  Create Job
+                </Link>
+                <Link
+                  href="/technicians"
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  Technicians
+                </Link>
+              </>
             ) : null}
           </div>
         </div>
@@ -57,13 +65,12 @@ export default async function DashboardPage() {
             Planned Modules
           </p>
           <h2 className="mt-1 text-base font-semibold text-slate-800">
-            Analytics, Assignments & Alerts
+            Lifecycle, Parts & Analytics
           </h2>
           <p className="mt-1.5 text-sm text-slate-600">
-            Technician assignment scheduling arrives in Session 3. Lifecycle
-            transitions and parts logging arrive in Session 4. Dashboard KPIs,
-            14-day completion charts, CSV export, and running-late alerts arrive
-            in Session 5.
+            Job status transitions, parts usage, and full timeline notes arrive
+            in Session 4. Dashboard KPIs, 14-day completion charts, bulk
+            assignment, CSV export, and running-late alerts arrive in Session 5.
           </p>
         </div>
       </div>

@@ -10,6 +10,9 @@ export default async function JobsPage() {
   if (!user) {
     redirect('/login');
   }
+  if (user.role !== 'DISPATCHER') {
+    redirect('/my-jobs');
+  }
 
   return (
     <JobsListClient

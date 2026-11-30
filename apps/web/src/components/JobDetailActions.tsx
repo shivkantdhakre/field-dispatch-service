@@ -8,9 +8,11 @@ import type { JobRecord, UserRole } from '@/lib/types';
 export function JobDetailActions({
   job,
   role,
+  onJobUpdated,
 }: {
   job: JobRecord;
   role: UserRole;
+  onJobUpdated?: (updatedJob: JobRecord) => void;
 }) {
   const router = useRouter();
   const [isBusy, setIsBusy] = useState(false);
@@ -36,7 +38,12 @@ export function JobDetailActions({
         } | null;
         throw new Error(body?.message || `Failed to ${action} job`);
       }
-      router.refresh();
+      const updated = (await response.json().catch(() => null)) as JobRecord | null;
+      if (updated && onJobUpdated) {
+        onJobUpdated(updated);
+      } else {
+        router.refresh();
+      }
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : `Failed to ${action} job`,

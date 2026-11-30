@@ -7,7 +7,8 @@ import {
   buildIsoDateTimeInBusinessTz,
   extractDateAndTimeInBusinessTz,
 } from '@/lib/datetime';
-import type { JobPriority, JobRecord } from '@/lib/types';
+import type { ApiErrorBody, JobPriority, JobRecord } from '@/lib/types';
+import { ConflictAlert } from './ConflictAlert';
 
 interface JobFormProps {
   mode: 'create' | 'edit';
@@ -53,26 +54,28 @@ export function JobForm({
     mode === 'edit' && initialJob?.status === 'COMPLETED';
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<ApiErrorBody | string | null>(
+    null,
+  );
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setErrorMessage(null);
+    setErrorState(null);
 
     if (!customerName.trim()) {
-      setErrorMessage('Customer name is required.');
+      setErrorState('Customer name is required.');
       return;
     }
     if (!siteAddress.trim()) {
-      setErrorMessage('Site address is required.');
+      setErrorState('Site address is required.');
       return;
     }
     if (!description.trim()) {
-      setErrorMessage('Work description is required.');
+      setErrorState('Work description is required.');
       return;
     }
     if (!isCompletedEdit && (!scheduledDate || !startTime)) {
-      setErrorMessage('Scheduled date and start time are required.');
+      setErrorState('Scheduled date and start time are required.');
       return;
     }
 
@@ -81,7 +84,7 @@ export function JobForm({
       !isCompletedEdit &&
       (!Number.isInteger(duration) || duration < 1 || duration > 1440)
     ) {
-      setErrorMessage(
+      setErrorState(
         'Estimated duration must be a whole number between 1 and 1440 minutes.',
       );
       return;
@@ -120,13 +123,15 @@ export function JobForm({
       });
 
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          message?: string | string[];
-        } | null;
+        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
+        if (body && (body.conflicts?.length || body.conflict)) {
+          setErrorState(body);
+          return;
+        }
         const msg = Array.isArray(body?.message)
           ? body.message.join(', ')
           : body?.message;
-        setErrorMessage(msg || 'Unable to save job.');
+        setErrorState(msg || 'Unable to save job.');
         return;
       }
 
@@ -134,7 +139,7 @@ export function JobForm({
       router.push(`/jobs/${saved.id}`);
       router.refresh();
     } catch {
-      setErrorMessage('Network error while saving job.');
+      setErrorState('Network error while saving job.');
     } finally {
       setIsSubmitting(false);
     }
@@ -146,13 +151,11 @@ export function JobForm({
       className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
       noValidate
     >
-      {errorMessage ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-        >
-          {errorMessage}
-        </div>
+      {errorState ? (
+        <ConflictAlert
+          error={errorState}
+          businessTimezone={businessTimezone}
+        />
       ) : null}
 
       <div className="grid gap-5 sm:grid-cols-2">

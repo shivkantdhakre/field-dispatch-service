@@ -86,7 +86,7 @@ export function buildSignedClientIpHeaders(
 
 export async function forwardJsonToBackend(options: {
   path: string;
-  method: 'GET' | 'POST' | 'PATCH';
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   requireAuth?: boolean;
   extraHeaders?: Record<string, string>;

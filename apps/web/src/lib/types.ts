@@ -15,9 +15,37 @@ export interface SafeUser {
 }
 
 export interface AssignedTechnicianSummary {
+  assignmentId: string;
   id: string;
   name: string;
   assignedAt: string;
+}
+
+export interface ActiveTechnicianSummary {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+}
+
+export interface ScheduleConflictDetail {
+  technicianId: string;
+  technicianName: string;
+  conflictingJobId: string;
+  conflictingCustomerName: string;
+  conflictingScheduledStartAt: string;
+  conflictingDurationMinutes: number;
+  conflictingScheduledEndAt: string;
+  reason: string;
+}
+
+export interface ApiErrorBody {
+  statusCode?: number;
+  error?: string;
+  code?: string;
+  message?: string | string[];
+  conflict?: ScheduleConflictDetail;
+  conflicts?: ScheduleConflictDetail[];
 }
 
 export interface JobRecord {

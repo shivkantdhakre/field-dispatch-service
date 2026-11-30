@@ -11,7 +11,7 @@ export default async function NewJobPage() {
     redirect('/login');
   }
   if (user.role !== 'DISPATCHER') {
-    redirect('/jobs');
+    redirect('/my-jobs');
   }
 
   return (

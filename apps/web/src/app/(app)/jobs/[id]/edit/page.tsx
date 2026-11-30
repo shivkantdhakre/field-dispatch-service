@@ -18,7 +18,7 @@ export default async function EditJobPage({
     redirect('/login');
   }
   if (user.role !== 'DISPATCHER') {
-    redirect('/jobs');
+    redirect('/my-jobs');
   }
 
   const { id } = await params;

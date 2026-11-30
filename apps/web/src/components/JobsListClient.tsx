@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type { JobRecord, PaginatedJobsResponse, UserRole } from '@/lib/types';
 import { PriorityBadge, StatusBadge, shortJobRef } from './JobBadges';
+import { AssignmentModal } from './AssignmentModal';
 
 interface JobsListClientProps {
   role: UserRole;
@@ -25,6 +26,7 @@ export function JobsListClient({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [managingJob, setManagingJob] = useState<JobRecord | null>(null);
 
   const loadJobs = useCallback(async () => {
     setIsLoading(true);
@@ -231,11 +233,20 @@ export function JobsListClient({
                         <StatusBadge status={job.status} />
                       </td>
                       <td className="px-4 py-3 text-slate-600">
-                        {job.assignedTechnicians.length > 0
-                          ? job.assignedTechnicians
-                              .map((tech) => tech.name)
-                              .join(', ')
-                          : 'Unassigned'}
+                        {job.assignedTechnicians.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {job.assignedTechnicians.map((tech) => (
+                              <span
+                                key={tech.assignmentId || tech.id}
+                                className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800"
+                              >
+                                {tech.name}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">Unassigned</span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-2">
@@ -245,6 +256,17 @@ export function JobsListClient({
                           >
                             View
                           </Link>
+                          {isDispatcher &&
+                          !isArchived &&
+                          job.status !== 'COMPLETED' ? (
+                            <button
+                              type="button"
+                              onClick={() => setManagingJob(job)}
+                              className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                            >
+                              Assign
+                            </button>
+                          ) : null}
                           {canEdit ? (
                             <Link
                               href={`/jobs/${job.id}/edit`}
@@ -316,6 +338,27 @@ export function JobsListClient({
           </div>
         </div>
       )}
+
+      {managingJob ? (
+        <AssignmentModal
+          job={managingJob}
+          businessTimezone={businessTimezone}
+          onClose={() => setManagingJob(null)}
+          onJobUpdated={(updatedJob) => {
+            setManagingJob(updatedJob);
+            setJobsData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    data: prev.data.map((item) =>
+                      item.id === updatedJob.id ? updatedJob : item,
+                    ),
+                  }
+                : prev,
+            );
+          }}
+        />
+      ) : null}
     </div>
   );
 }

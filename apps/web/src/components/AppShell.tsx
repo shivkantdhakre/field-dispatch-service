@@ -30,12 +30,12 @@ export function AppShell({
       ? [
           { label: 'Dashboard', href: '/dashboard', badge: 'Overview' },
           { label: 'All Jobs', href: '/jobs' },
-          { label: 'Technicians', disabled: true, badge: 'Session 3' },
+          { label: 'Technicians', href: '/technicians' },
           { label: 'Bulk Dispatch', disabled: true, badge: 'Session 5' },
           { label: 'Alerts', disabled: true, badge: 'Session 5' },
         ]
       : [
-          { label: 'My Jobs', href: '/jobs' },
+          { label: 'My Jobs', href: '/my-jobs' },
           { label: 'Job History', disabled: true, badge: 'Session 4' },
         ];
 
