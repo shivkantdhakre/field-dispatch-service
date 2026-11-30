@@ -1,9 +1,9 @@
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
-import type { Express } from 'express';
 import { AppModule } from './app.module';
 import type { AppEnvConfig } from './common/config/env.config';
+import { configureExpressProxyTrust } from './common/config/proxy-trust';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -14,11 +14,8 @@ async function bootstrap(): Promise<void> {
 
   // Browser access goes exclusively through the same-origin Next.js BFF;
   // do not expose permissive cross-origin CORS headers from NestJS.
-  const httpAdapter = app.getHttpAdapter();
-  const instance = httpAdapter.getInstance() as Partial<Express>;
-  if (typeof instance.disable === 'function') {
-    instance.disable('x-powered-by');
-  }
+  // Configure explicit reverse-proxy trust (disabled by default: TRUST_PROXY_HOPS=0).
+  configureExpressProxyTrust(app, configService);
 
   app.useGlobalPipes(
     new ValidationPipe({

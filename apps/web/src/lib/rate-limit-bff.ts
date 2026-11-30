@@ -1,5 +1,11 @@
 import { isIP } from 'node:net';
-import type { NextRequest } from 'next/server';
+import { getTrustProxyHops } from './server-env';
+
+export interface HeaderReadableRequest {
+  headers: {
+    get(name: string): string | null;
+  };
+}
 
 const WINDOW_MS = 60_000;
 const MAX_ATTEMPTS = 5;
@@ -24,11 +30,37 @@ function extractFirstValidIp(headerValue: string | null): string | null {
   return null;
 }
 
+function extractClientIpFromForwardedFor(
+  headerValue: string | null,
+  trustedHops: number,
+): string | null {
+  if (!headerValue || trustedHops <= 0) {
+    return null;
+  }
+  const parts = headerValue
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length === 0) {
+    return null;
+  }
+
+  // Right-to-left selection guarantees client-prepended fake X-Forwarded-For
+  // entries on the left are skipped behind a fixed count of appending proxies.
+  const index = Math.max(0, parts.length - trustedHops);
+  const candidate = parts[index];
+  return isIP(candidate) !== 0 ? candidate : null;
+}
+
 /**
- * Extracts a trusted client IP only from platform-guaranteed headers.
- * Arbitrary X-Forwarded-For values sent directly by untrusted clients are ignored.
+ * Resolves client IP only from platform-guaranteed Vercel headers or an
+ * explicitly configured proxy hop count (`TRUST_PROXY_HOPS`).
+ * Arbitrary X-Forwarded-For values sent when proxy trust is disabled (0) are ignored.
  */
-export function resolveTrustedBffClientIp(request: NextRequest): string {
+export function resolveTrustedBffClientIp(
+  request: HeaderReadableRequest,
+): string {
   if (process.env.VERCEL === '1') {
     const vercelIp =
       extractFirstValidIp(request.headers.get('x-vercel-forwarded-for')) ??
@@ -38,10 +70,16 @@ export function resolveTrustedBffClientIp(request: NextRequest): string {
     }
   }
 
-  if (process.env.TRUST_PROXY === 'true') {
+  const trustedHops = getTrustProxyHops();
+  if (trustedHops > 0) {
     const proxyIp =
-      extractFirstValidIp(request.headers.get('x-real-ip')) ??
-      extractFirstValidIp(request.headers.get('x-forwarded-for'));
+      extractClientIpFromForwardedFor(
+        request.headers.get('x-forwarded-for'),
+        trustedHops,
+      ) ??
+      (trustedHops === 1
+        ? extractFirstValidIp(request.headers.get('x-real-ip'))
+        : null);
     if (proxyIp) {
       return proxyIp;
     }
