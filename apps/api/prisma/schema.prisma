@@ -111,6 +111,7 @@ model JobAssignment {
   @@index([jobId, unassignedAt])
   @@index([technicianId, unassignedAt])
   @@index([assignedById])
+  @@index([unassignedById])
   @@map("job_assignments")
 }
 
