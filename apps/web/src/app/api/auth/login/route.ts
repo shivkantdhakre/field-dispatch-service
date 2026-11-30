@@ -10,6 +10,7 @@ import {
   checkBffLoginRateLimit,
   resolveTrustedBffClientIp,
 } from '@/lib/rate-limit-bff';
+import { validateWebServerEnv } from '@/lib/server-env';
 import type { SafeUser } from '@/lib/types';
 
 interface BackendLoginResponse {
@@ -18,6 +19,7 @@ interface BackendLoginResponse {
 }
 
 export async function POST(request: NextRequest) {
+  validateWebServerEnv();
   const originError = verifySameOriginRequest(request);
   if (originError) {
     return originError;

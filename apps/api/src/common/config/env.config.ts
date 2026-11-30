@@ -1,3 +1,5 @@
+import { isIPv4, isIPv6 } from 'node:net';
+
 export interface AppEnvConfig {
   API_PORT: number;
   DATABASE_URL: string;
@@ -7,7 +9,12 @@ export interface AppEnvConfig {
   JWT_ACCESS_TTL_SECONDS: number;
   APP_ORIGIN: string;
   BFF_CLIENT_IP_SECRET?: string;
+  LOGIN_RATE_LIMIT_HMAC_SECRET?: string;
+  TRUST_PROXY_HOPS: number;
+  TRUST_PROXY_CIDRS: string[];
 }
+
+const MAX_TRUST_PROXY_HOPS = 10;
 
 const INSECURE_SECRET_PATTERNS = [
   'change_me',
@@ -19,6 +26,10 @@ const INSECURE_SECRET_PATTERNS = [
   'supersecret',
 ];
 
+function isProductionEnv(nodeEnv = process.env.NODE_ENV): boolean {
+  return (nodeEnv || '').trim().toLowerCase() === 'production';
+}
+
 function isValidTimeZone(timeZone: string): boolean {
   try {
     Intl.DateTimeFormat(undefined, { timeZone });
@@ -29,8 +40,8 @@ function isValidTimeZone(timeZone: string): boolean {
 }
 
 export function isLoopbackHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]';
+  const lower = hostname.trim().toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1';
 }
 
 export function validateOriginUrl(
@@ -60,9 +71,8 @@ export function validateOriginUrl(
     );
   }
 
-  const isProd = (nodeEnv || '').trim().toLowerCase() === 'production';
   if (
-    isProd &&
+    isProductionEnv(nodeEnv) &&
     parsed.protocol !== 'https:' &&
     !isLoopbackHostname(parsed.hostname)
   ) {
@@ -151,9 +161,102 @@ export function validateDatabaseUrl(rawUrl: unknown): string {
   return databaseUrl;
 }
 
+export function validateTrustProxyHops(rawHops: unknown): number {
+  if (rawHops === undefined || rawHops === null) {
+    return 0;
+  }
+
+  const trimmed = String(rawHops).trim();
+  if (trimmed === '') {
+    return 0;
+  }
+
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(
+      `TRUST_PROXY_HOPS must be a non-negative integer between 0 and ${MAX_TRUST_PROXY_HOPS}`,
+    );
+  }
+
+  const hops = Number(trimmed);
+  if (!Number.isInteger(hops) || hops < 0 || hops > MAX_TRUST_PROXY_HOPS) {
+    throw new Error(
+      `TRUST_PROXY_HOPS must be between 0 and ${MAX_TRUST_PROXY_HOPS}`,
+    );
+  }
+
+  return hops;
+}
+
+export function validateTrustProxyCidrs(rawCidrs: unknown): string[] {
+  if (rawCidrs === undefined || rawCidrs === null) {
+    return [];
+  }
+
+  const rawText = String(rawCidrs).trim();
+  if (rawText === '') {
+    return [];
+  }
+
+  const entries = rawText.split(',').map((item) => item.trim());
+  const normalized: string[] = [];
+
+  for (const entry of entries) {
+    if (!entry) {
+      throw new Error(
+        'TRUST_PROXY_CIDRS must not contain empty comma-separated entries',
+      );
+    }
+
+    const slashIndex = entry.indexOf('/');
+    if (slashIndex === -1) {
+      if (!isIPv4(entry) && !isIPv6(entry)) {
+        throw new Error(
+          `Invalid TRUST_PROXY_CIDRS entry "${entry}": must be a valid IPv4/IPv6 address or CIDR`,
+        );
+      }
+      normalized.push(entry);
+      continue;
+    }
+
+    const address = entry.slice(0, slashIndex);
+    const prefixText = entry.slice(slashIndex + 1);
+    if (!/^\d+$/.test(prefixText)) {
+      throw new Error(
+        `Invalid TRUST_PROXY_CIDRS CIDR prefix in "${entry}"`,
+      );
+    }
+
+    const prefix = Number(prefixText);
+    if (isIPv4(address)) {
+      if (prefix < 1 || prefix > 32) {
+        throw new Error(
+          `Invalid TRUST_PROXY_CIDRS IPv4 CIDR "${entry}": prefix must be between 1 and 32`,
+        );
+      }
+      normalized.push(`${address}/${prefix}`);
+    } else if (isIPv6(address)) {
+      if (prefix < 1 || prefix > 128) {
+        throw new Error(
+          `Invalid TRUST_PROXY_CIDRS IPv6 CIDR "${entry}": prefix must be between 1 and 128`,
+        );
+      }
+      normalized.push(`${address}/${prefix}`);
+    } else {
+      throw new Error(
+        `Invalid TRUST_PROXY_CIDRS address in "${entry}"`,
+      );
+    }
+  }
+
+  return normalized;
+}
+
 export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
   const nodeEnv =
     typeof config.NODE_ENV === 'string' ? config.NODE_ENV : process.env.NODE_ENV;
+  const isProd = isProductionEnv(nodeEnv);
+  const allowLoopbackHttpInProd =
+    String(config.ALLOW_LOOPBACK_HTTP_IN_PRODUCTION ?? '').trim() === 'true';
 
   const rawPort = config.API_PORT;
   const parsedPort =
@@ -165,10 +268,12 @@ export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
 
   const databaseUrl = validateDatabaseUrl(config.DATABASE_URL);
 
-  const appTimezone =
-    typeof config.APP_TIMEZONE === 'string' && config.APP_TIMEZONE.trim() !== ''
-      ? config.APP_TIMEZONE.trim()
-      : 'Asia/Kolkata';
+  const rawTimezone =
+    typeof config.APP_TIMEZONE === 'string' ? config.APP_TIMEZONE.trim() : '';
+  if (isProd && !rawTimezone) {
+    throw new Error('APP_TIMEZONE must be explicitly configured in production');
+  }
+  const appTimezone = rawTimezone || 'Asia/Kolkata';
 
   if (!isValidTimeZone(appTimezone)) {
     throw new Error(
@@ -181,26 +286,92 @@ export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
     'JWT_ACCESS_SECRET',
   );
 
-  const jwtTtl =
-    typeof config.JWT_ACCESS_TTL === 'string' &&
-    config.JWT_ACCESS_TTL.trim() !== ''
+  const rawJwtTtl =
+    typeof config.JWT_ACCESS_TTL === 'string'
       ? config.JWT_ACCESS_TTL.trim()
-      : '15m';
-
+      : '';
+  if (isProd && !rawJwtTtl) {
+    throw new Error('JWT_ACCESS_TTL must be explicitly configured in production');
+  }
+  const jwtTtl = rawJwtTtl || '15m';
   const jwtTtlSeconds = parseDurationToSeconds(jwtTtl);
 
   const rawAppOrigin =
-    typeof config.APP_ORIGIN === 'string' && config.APP_ORIGIN.trim() !== ''
-      ? config.APP_ORIGIN.trim()
-      : 'http://localhost:3000';
+    typeof config.APP_ORIGIN === 'string' ? config.APP_ORIGIN.trim() : '';
+  if (isProd && !rawAppOrigin) {
+    throw new Error('APP_ORIGIN must be explicitly configured in production');
+  }
+  const appOrigin = validateOriginUrl(
+    rawAppOrigin || 'http://localhost:3000',
+    'APP_ORIGIN',
+    nodeEnv,
+  );
 
-  const appOrigin = validateOriginUrl(rawAppOrigin, 'APP_ORIGIN', nodeEnv);
+  const appOriginParsed = new URL(appOrigin);
+  if (
+    isProd &&
+    appOriginParsed.protocol !== 'https:' &&
+    !(isLoopbackHostname(appOriginParsed.hostname) && allowLoopbackHttpInProd)
+  ) {
+    throw new Error('APP_ORIGIN must use https:// in production');
+  }
 
-  const bffSecret =
-    typeof config.BFF_CLIENT_IP_SECRET === 'string' &&
-    config.BFF_CLIENT_IP_SECRET.trim() !== ''
-      ? validateSecret(config.BFF_CLIENT_IP_SECRET, 'BFF_CLIENT_IP_SECRET')
-      : undefined;
+  const rawBffSecret =
+    typeof config.BFF_CLIENT_IP_SECRET === 'string'
+      ? config.BFF_CLIENT_IP_SECRET.trim()
+      : '';
+  if (isProd && !rawBffSecret) {
+    throw new Error(
+      'BFF_CLIENT_IP_SECRET must be explicitly configured in production',
+    );
+  }
+  const bffSecret = rawBffSecret
+    ? validateSecret(rawBffSecret, 'BFF_CLIENT_IP_SECRET')
+    : undefined;
+
+  if (bffSecret && bffSecret === jwtSecret) {
+    throw new Error(
+      'BFF_CLIENT_IP_SECRET must be distinct from JWT_ACCESS_SECRET',
+    );
+  }
+
+  const rawRateLimitHmacSecret =
+    typeof config.LOGIN_RATE_LIMIT_HMAC_SECRET === 'string'
+      ? config.LOGIN_RATE_LIMIT_HMAC_SECRET.trim()
+      : '';
+  if (isProd && !rawRateLimitHmacSecret) {
+    throw new Error(
+      'LOGIN_RATE_LIMIT_HMAC_SECRET must be explicitly configured in production',
+    );
+  }
+  const rateLimitHmacSecret = rawRateLimitHmacSecret
+    ? validateSecret(rawRateLimitHmacSecret, 'LOGIN_RATE_LIMIT_HMAC_SECRET')
+    : undefined;
+
+  if (rateLimitHmacSecret && rateLimitHmacSecret === jwtSecret) {
+    throw new Error(
+      'LOGIN_RATE_LIMIT_HMAC_SECRET must be distinct from JWT_ACCESS_SECRET',
+    );
+  }
+
+  if (
+    rateLimitHmacSecret &&
+    bffSecret &&
+    rateLimitHmacSecret === bffSecret
+  ) {
+    throw new Error(
+      'LOGIN_RATE_LIMIT_HMAC_SECRET must be distinct from BFF_CLIENT_IP_SECRET',
+    );
+  }
+
+  const trustProxyHops = validateTrustProxyHops(config.TRUST_PROXY_HOPS);
+  const trustProxyCidrs = validateTrustProxyCidrs(config.TRUST_PROXY_CIDRS);
+
+  if (trustProxyHops > 0 && trustProxyCidrs.length > 0) {
+    throw new Error(
+      'Configure either TRUST_PROXY_HOPS or TRUST_PROXY_CIDRS, not both simultaneously',
+    );
+  }
 
   return {
     API_PORT: parsedPort,
@@ -211,5 +382,8 @@ export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
     JWT_ACCESS_TTL_SECONDS: jwtTtlSeconds,
     APP_ORIGIN: appOrigin,
     BFF_CLIENT_IP_SECRET: bffSecret,
+    LOGIN_RATE_LIMIT_HMAC_SECRET: rateLimitHmacSecret,
+    TRUST_PROXY_HOPS: trustProxyHops,
+    TRUST_PROXY_CIDRS: trustProxyCidrs,
   };
 }
