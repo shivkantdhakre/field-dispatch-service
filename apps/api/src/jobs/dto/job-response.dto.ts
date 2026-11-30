@@ -1,6 +1,7 @@
 import { JobPriority, JobStatus } from '@prisma/client';
 
 export interface AssignedTechnicianSummary {
+  assignmentId: string;
   id: string;
   name: string;
   assignedAt: string;
