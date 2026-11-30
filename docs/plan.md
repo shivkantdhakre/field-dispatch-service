@@ -46,17 +46,16 @@
 - **Docker & PostgreSQL:** `field_service_dispatch_postgres` healthy on port `5433`; both migrations applied (`pnpm prisma:deploy`, `pnpm prisma:status` -> `Database schema is up to date!`, `prisma migrate diff` -> empty diff).
 - **Live PG constraint & trigger tests (executed inside rolled-back transaction):** Verified `trg_job_events_append_only` rejects `UPDATE` and `DELETE`; `uq_job_assignments_active_job_technician` blocks duplicate active assignments while allowing re-assignment after unassignment; `CHECK` constraints reject `duration <= 0`, `quantity <= 0`, non-completed `completed_at`, and non-object `metadata`.
 - **Health endpoint & Web:** `GET http://localhost:3001/health` verified returning `200 OK` (`{"status":"ok","database":"connected",...}`) with Postgres up and `503 Service Unavailable` (`{"status":"error","database":"disconnected",...}`) with Postgres unreachable; `http://localhost:3000` verified returning `200` with `"Field Service Dispatch"`.
-- **Checks & Builds:** `pnpm typecheck`, `pnpm lint`, `pnpm prisma:validate`, and `pnpm build:api` passed after final edits.
-- **Note on active dev-server file locks:** While `pnpm dev` (`nest start --watch` PID 4464 and `next dev` PID 16932) remained running, `pnpm prisma:generate` hit Windows `EPERM` renaming `query_engine-windows.dll.node`, and `next build` was not re-run over the live `.next` dev directory (passed prior to the `eslint` config update; no web app source changed).
+- **Checks & Builds:** `pnpm typecheck`, `pnpm lint`, `pnpm prisma:validate`, `pnpm prisma:generate`, and `pnpm build` (`nest build` + `next build`) all passed with zero errors or warnings.
 
 ### What Took Longer Than Expected
 - Diagnosing initial Docker Desktop engine startup failure (`com.docker.service` stopped) and resolving port `5432` contention against pre-existing Windows `postgresql-x64-17` via parameterized `POSTGRES_PORT=5433`.
-- Resolving Prisma `.env` lookup inside a `pnpm` monorepo (`dotenv -e ../../.env --` and `pnpm exec --`).
+- Resolving Prisma `.env` lookup inside a `pnpm` monorepo (`dotenv -e ../../.env --` and `pnpm exec --`) and Windows DLL locking while `pnpm dev` was running.
 
 ### Time Tracking
 - **Session 1 estimated time:** ~2 hours
 - **Session 1 actual time spent:** _To be filled in by author_
 
 ### What Remains Blocked / Moves to Session 2
-- **Local follow-up only:** Stop `pnpm dev` briefly and run `pnpm prisma:generate && pnpm build` to confirm zero Windows file-lock interference before starting Session 2.
+- **Blocked items:** None. All Session 1 verification checks pass.
 - **Session 2 scope:** Password hashing, `AuthModule` + Next.js BFF cookie proxy, RBAC guards, `JobsModule` CRUD/archive/restore, and server-side queue search/filter/sort/pagination.
