@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 
@@ -7,6 +8,18 @@ export interface ParsedDatabaseTarget {
   host: string;
   port: string;
   databaseName: string;
+  username: string;
+}
+
+export interface LiveTestDatabaseIdentity {
+  currentDatabase: string;
+  currentUser: string;
+  serverAddr: string | null;
+  serverPort: number | null;
+  isInRecovery: boolean;
+  isSuperuser: boolean;
+  canCreateDb: boolean;
+  canCreateRole: boolean;
 }
 
 const PRODUCTION_NAME_PATTERNS = [
@@ -19,7 +32,89 @@ const PRODUCTION_NAME_PATTERNS = [
 
 const SYSTEM_DATABASES = new Set(['postgres', 'template0', 'template1']);
 
-let capturedDevDatabaseUrl: string | null = process.env.DATABASE_URL?.trim() || null;
+let capturedDevDatabaseUrl: string | null =
+  process.env.DATABASE_URL?.trim() || null;
+
+export function normalizeHostname(rawHost: string): string {
+  let host = rawHost.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.slice(1, -1);
+  }
+  while (host.endsWith('.')) {
+    host = host.slice(0, -1);
+  }
+  return host;
+}
+
+export function isLoopbackHost(host: string): boolean {
+  const normalized = normalizeHostname(host);
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1'
+  );
+}
+
+export function hasProductionHostPattern(host: string): boolean {
+  const normalized = normalizeHostname(host);
+  if (isLoopbackHost(normalized)) {
+    return false;
+  }
+  const tokens = normalized.split(/[.\-_]+/).filter(Boolean);
+  return PRODUCTION_NAME_PATTERNS.some((pattern) => tokens.includes(pattern));
+}
+
+export function parseAllowedRemoteHosts(rawHosts?: string): Set<string> {
+  const allowed = new Set<string>();
+  if (!rawHosts || !rawHosts.trim()) {
+    return allowed;
+  }
+
+  for (const part of rawHosts.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    if (
+      trimmed.includes('*') ||
+      trimmed.includes('/') ||
+      trimmed.includes('?') ||
+      /\s/.test(trimmed)
+    ) {
+      throw new Error(
+        `Invalid TEST_DATABASE_ALLOWED_HOSTS entry "${trimmed}": exact hostnames only (no wildcards or paths)`,
+      );
+    }
+
+    // Disallow host:port syntax while allowing valid bracketed or unbracketed IPv6 addresses
+    const candidateWithoutBrackets =
+      trimmed.startsWith('[') && trimmed.endsWith(']')
+        ? trimmed.slice(1, -1)
+        : trimmed;
+
+    if (isIP(candidateWithoutBrackets) === 0 && trimmed.includes(':')) {
+      throw new Error(
+        `Invalid TEST_DATABASE_ALLOWED_HOSTS entry "${trimmed}": specify hostname without port`,
+      );
+    }
+
+    const normalized = normalizeHostname(trimmed);
+    if (!normalized) {
+      continue;
+    }
+
+    if (hasProductionHostPattern(normalized)) {
+      throw new Error(
+        `Refusing TEST_DATABASE_ALLOWED_HOSTS entry "${normalized}": hostname matches production naming pattern`,
+      );
+    }
+
+    allowed.add(normalized);
+  }
+
+  return allowed;
+}
 
 export function parsePostgresTarget(
   rawUrl: string,
@@ -36,6 +131,17 @@ export function parsePostgresTarget(
     throw new Error(`${label} must use postgresql:// or postgres://`);
   }
 
+  const normalizedHost = normalizeHostname(parsed.hostname);
+  if (!normalizedHost) {
+    throw new Error(`${label} must include a valid hostname`);
+  }
+
+  const port = parsed.port || '5432';
+  const portNum = Number(port);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    throw new Error(`${label} contains an invalid TCP port`);
+  }
+
   const databaseName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
   if (!databaseName || databaseName.includes('/')) {
     throw new Error(`${label} must specify a valid database name`);
@@ -43,14 +149,11 @@ export function parsePostgresTarget(
 
   return {
     rawUrl: rawUrl.trim(),
-    host: parsed.hostname.toLowerCase(),
-    port: parsed.port || '5432',
+    host: normalizedHost,
+    port,
     databaseName,
+    username: parsed.username ? decodeURIComponent(parsed.username) : '',
   };
-}
-
-export function isLoopbackHost(host: string): boolean {
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
 }
 
 export function assertTestEnvironmentNotProduction(
@@ -68,6 +171,8 @@ export function assertSafeTestDatabaseTarget(options: {
   devUrl?: string | null;
   nodeEnv?: string;
   allowRemoteTestDb?: boolean;
+  allowedRemoteHostsRaw?: string;
+  isDerivedFromDevUrl?: boolean;
 }): ParsedDatabaseTarget {
   assertTestEnvironmentNotProduction(options.nodeEnv);
 
@@ -106,13 +211,33 @@ export function assertSafeTestDatabaseTarget(options: {
     );
   }
 
-  if (
-    !isLoopbackHost(testTarget.host) &&
-    !options.allowRemoteTestDb
-  ) {
-    throw new Error(
-      `Refusing non-local test database host "${testTarget.host}" without ALLOW_REMOTE_TEST_DB=true`,
+  if (!isLoopbackHost(testTarget.host)) {
+    if (options.isDerivedFromDevUrl) {
+      throw new Error(
+        `Refusing to automatically derive a test database on non-local host "${testTarget.host}"; configure TEST_DATABASE_URL explicitly`,
+      );
+    }
+
+    if (!options.allowRemoteTestDb) {
+      throw new Error(
+        `Refusing non-local test database host "${testTarget.host}" without ALLOW_REMOTE_TEST_DB=true`,
+      );
+    }
+
+    if (hasProductionHostPattern(testTarget.host)) {
+      throw new Error(
+        `Refusing remote test database host "${testTarget.host}": hostname matches production naming pattern`,
+      );
+    }
+
+    const allowedHosts = parseAllowedRemoteHosts(
+      options.allowedRemoteHostsRaw,
     );
+    if (allowedHosts.size === 0 || !allowedHosts.has(testTarget.host)) {
+      throw new Error(
+        `Refusing remote test database host "${testTarget.host}": host is not listed in TEST_DATABASE_ALLOWED_HOSTS`,
+      );
+    }
   }
 
   if (options.devUrl && options.devUrl.trim()) {
@@ -143,6 +268,7 @@ export function resolveSafeTestDatabaseUrl(options?: {
   testDatabaseUrl?: string;
   nodeEnv?: string;
   allowRemoteTestDb?: boolean;
+  allowedRemoteHostsRaw?: string;
 }): ParsedDatabaseTarget {
   const nodeEnv = options?.nodeEnv ?? process.env.NODE_ENV;
   assertTestEnvironmentNotProduction(nodeEnv);
@@ -156,14 +282,19 @@ export function resolveSafeTestDatabaseUrl(options?: {
   const explicitTestUrl =
     options?.testDatabaseUrl?.trim() ?? process.env.TEST_DATABASE_URL?.trim();
 
+  const allowRemoteTestDb =
+    options?.allowRemoteTestDb ?? process.env.ALLOW_REMOTE_TEST_DB === 'true';
+  const allowedRemoteHostsRaw =
+    options?.allowedRemoteHostsRaw ?? process.env.TEST_DATABASE_ALLOWED_HOSTS;
+
   if (explicitTestUrl) {
     return assertSafeTestDatabaseTarget({
       testUrl: explicitTestUrl,
       devUrl: devUrl || undefined,
       nodeEnv,
-      allowRemoteTestDb:
-        options?.allowRemoteTestDb ??
-        process.env.ALLOW_REMOTE_TEST_DB === 'true',
+      allowRemoteTestDb,
+      allowedRemoteHostsRaw,
+      isDerivedFromDevUrl: false,
     });
   }
 
@@ -190,14 +321,97 @@ export function resolveSafeTestDatabaseUrl(options?: {
     testUrl: parsed.toString(),
     devUrl,
     nodeEnv,
-    allowRemoteTestDb:
-      options?.allowRemoteTestDb ??
-      process.env.ALLOW_REMOTE_TEST_DB === 'true',
+    allowRemoteTestDb,
+    allowedRemoteHostsRaw,
+    isDerivedFromDevUrl: true,
   });
 }
 
 export function getSafeTargetSummary(target: ParsedDatabaseTarget): string {
   return `${target.host}:${target.port}/${target.databaseName}`;
+}
+
+export function getSafeLiveIdentitySummary(
+  target: ParsedDatabaseTarget,
+  identity: LiveTestDatabaseIdentity,
+): string {
+  const serverEndpoint =
+    identity.serverAddr && identity.serverPort
+      ? `${identity.serverAddr}:${identity.serverPort}`
+      : 'socket-or-managed-proxy';
+  return `target=${getSafeTargetSummary(target)} liveDb=${identity.currentDatabase} role=${identity.currentUser} server=${serverEndpoint} inRecovery=${identity.isInRecovery}`;
+}
+
+export function validateLiveTestDatabaseIdentity(options: {
+  target: ParsedDatabaseTarget;
+  identity: LiveTestDatabaseIdentity | null | undefined;
+  expectedRole?: string;
+}): LiveTestDatabaseIdentity {
+  const { target, identity } = options;
+  if (!identity || !identity.currentDatabase || !identity.currentUser) {
+    throw new Error(
+      'Refusing destructive test database operation: missing live PostgreSQL identity metadata',
+    );
+  }
+
+  if (identity.currentDatabase !== target.databaseName) {
+    throw new Error(
+      `Refusing destructive test database operation: live database "${identity.currentDatabase}" does not match validated target "${target.databaseName}"`,
+    );
+  }
+
+  if (identity.isInRecovery) {
+    throw new Error(
+      `Refusing destructive test database operation: connected PostgreSQL instance "${identity.currentDatabase}" is in recovery mode`,
+    );
+  }
+
+  const expectedRole = options.expectedRole?.trim() || target.username;
+  if (expectedRole && identity.currentUser !== expectedRole) {
+    throw new Error(
+      `Refusing destructive test database operation: connected role "${identity.currentUser}" does not match expected test role "${expectedRole}"`,
+    );
+  }
+
+  if (identity.isSuperuser) {
+    throw new Error(
+      `Refusing destructive test database operation: role "${identity.currentUser}" must not be a PostgreSQL superuser`,
+    );
+  }
+
+  if (identity.canCreateDb || identity.canCreateRole) {
+    throw new Error(
+      `Refusing destructive test database operation: role "${identity.currentUser}" must not have CREATEDB or CREATEROLE privileges`,
+    );
+  }
+
+  return identity;
+}
+
+export async function queryAndVerifyLiveTestDatabaseIdentity(
+  prisma: PrismaClient,
+  target: ParsedDatabaseTarget,
+  expectedRole = process.env.TEST_DATABASE_EXPECTED_ROLE,
+): Promise<LiveTestDatabaseIdentity> {
+  const rows = await prisma.$queryRaw<Array<LiveTestDatabaseIdentity>>`
+    SELECT
+      current_database() AS "currentDatabase",
+      current_user AS "currentUser",
+      host(inet_server_addr()) AS "serverAddr",
+      inet_server_port()::int AS "serverPort",
+      pg_is_in_recovery() AS "isInRecovery",
+      r.rolsuper AS "isSuperuser",
+      r.rolcreatedb AS "canCreateDb",
+      r.rolcreaterole AS "canCreateRole"
+    FROM pg_roles r
+    WHERE r.rolname = current_user
+  `;
+
+  return validateLiveTestDatabaseIdentity({
+    target,
+    identity: rows[0],
+    expectedRole,
+  });
 }
 
 export async function prepareIsolatedTestDatabase(): Promise<string> {
@@ -206,30 +420,25 @@ export async function prepareIsolatedTestDatabase(): Promise<string> {
   }
 
   const target = resolveSafeTestDatabaseUrl();
-  console.info(`[test-db] Using isolated test target: ${getSafeTargetSummary(target)}`);
 
-  const adminUrl = new URL(target.rawUrl);
-  adminUrl.pathname = '/postgres';
-  adminUrl.searchParams.delete('schema');
-
-  const adminPrisma = new PrismaClient({
-    datasources: { db: { url: adminUrl.toString() } },
+  // Connect directly to the pre-provisioned test target using least-privilege
+  // test credentials. Never auto-create/drop remote databases or escalate to
+  // privileged owner roles during ordinary test execution.
+  const verifyPrisma = new PrismaClient({
+    datasources: { db: { url: target.rawUrl } },
   });
 
   try {
-    await adminPrisma.$connect();
-    const existing = await adminPrisma.$queryRawUnsafe<Array<{ oid: number }>>(
-      `SELECT 1 AS oid FROM pg_database WHERE datname = $1`,
-      target.databaseName,
+    await verifyPrisma.$connect();
+    const identity = await queryAndVerifyLiveTestDatabaseIdentity(
+      verifyPrisma,
+      target,
     );
-
-    if (existing.length === 0) {
-      await adminPrisma.$executeRawUnsafe(
-        `CREATE DATABASE "${target.databaseName}"`,
-      );
-    }
+    console.info(
+      `[test-db] Verified isolated test DB: ${getSafeLiveIdentitySummary(target, identity)}`,
+    );
   } finally {
-    await adminPrisma.$disconnect();
+    await verifyPrisma.$disconnect();
   }
 
   const apiDir = resolve(__dirname, '../..');
@@ -270,17 +479,11 @@ export async function truncateAllTables(prisma: PrismaClient): Promise<void> {
         : undefined,
     nodeEnv: process.env.NODE_ENV,
     allowRemoteTestDb: process.env.ALLOW_REMOTE_TEST_DB === 'true',
+    allowedRemoteHostsRaw: process.env.TEST_DATABASE_ALLOWED_HOSTS,
+    isDerivedFromDevUrl: false,
   });
 
-  const rows = await prisma.$queryRaw<Array<{ db: string }>>`
-    SELECT current_database() AS db
-  `;
-  const liveDbName = rows[0]?.db;
-  if (!liveDbName || liveDbName !== verifiedTarget.databaseName) {
-    throw new Error(
-      `Refusing TRUNCATE: live database "${liveDbName ?? 'unknown'}" does not match verified test target "${verifiedTarget.databaseName}"`,
-    );
-  }
+  await queryAndVerifyLiveTestDatabaseIdentity(prisma, verifiedTarget);
 
   await prisma.$executeRawUnsafe(
     `TRUNCATE TABLE "login_rate_limits", "late_alert_dismissals", "part_usages", "job_events", "job_assignments", "jobs", "users" RESTART IDENTITY CASCADE`,

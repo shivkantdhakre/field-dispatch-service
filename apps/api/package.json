@@ -13,6 +13,7 @@
     "test": "dotenv -e ../../.env -- jest --runInBand",
     "test:unit": "jest --runInBand --testPathIgnorePatterns=e2e",
     "test:e2e": "dotenv -e ../../.env -- jest --runInBand --testMatch=\"**/*.e2e-spec.ts\"",
+    "test:provision-db": "dotenv -e ../../.env -- ts-node prisma/provision-local-test-db.ts",
     "prisma:generate": "prisma generate",
     "prisma:validate": "dotenv -e ../../.env -- prisma validate",
     "prisma:migrate": "dotenv -e ../../.env -- prisma migrate dev",
