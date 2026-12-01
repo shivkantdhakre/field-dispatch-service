@@ -69,7 +69,8 @@ export function MyJobsClient({
           My Jobs
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Active, non-archived service jobs assigned to your account.
+          Active, non-archived service jobs assigned to your account. Open a job
+          to update status, record parts, add notes, and review its timeline.
         </p>
       </div>
 

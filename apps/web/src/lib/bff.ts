@@ -170,3 +170,35 @@ export function noStoreJson(
     },
   });
 }
+
+export async function readJsonObjectBody(
+  request: NextRequest,
+): Promise<
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; response: NextResponse }
+> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return {
+      ok: false,
+      response: noStoreJson({ message: 'Invalid JSON request body' }, 400),
+    };
+  }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return {
+      ok: false,
+      response: noStoreJson(
+        { message: 'Request body must be a JSON object' },
+        400,
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    body: body as Record<string, unknown>,
+  };
+}
