@@ -133,7 +133,7 @@ curl -i https://<api-host>/health
 ### Redeployment Procedure
 1. Push verified changes to `main` and confirm `.github/workflows/ci.yml` passes.
 2. If new migrations were added, run `.github/workflows/migrate-production.yml` (`workflow_dispatch`) before promoting traffic.
-3. Update any changed environment variables on Render and/or Vercel (`APP_ORIGIN`, `BACKEND_API_URL`, shared HMAC secrets), then trigger a redeploy in both dashboards so runtime instances pick up the updated environment.
+3. Update any changed environment variables on Render, Vercel, and/or GitHub Environment `production` (`APP_ORIGIN`, `BACKEND_API_URL`, shared HMAC secrets, and `DATABASE_URL` / `PRODUCTION_DATABASE_URL` upon database password rotation), then trigger a redeploy in Render/Vercel so runtime instances pick up the updated environment.
 4. Re-verify `GET /health`, login flow, cookie attributes (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`), and core read checks.
 
 ### Safe Rollback & Troubleshooting

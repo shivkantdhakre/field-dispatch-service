@@ -66,7 +66,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 2 estimated time:** ~2.5 hours
-- **Session 2 actual time spent:** _To be filled in by author_
+- **Session 2 actual time spent:** ~1.2 hours
 
 ### Features Implemented
 - **Demo user provisioning:** Idempotent [`apps/api/prisma/seed.ts`](../apps/api/prisma/seed.ts) using `SEED_*` env vars, Argon2id hashing, email normalization, and role-conflict rejection; no public registration.
@@ -107,7 +107,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 2.1 estimated time:** ~2 hours
-- **Session 2.1 actual time spent:** _To be filled in by author_
+- **Session 2.1 actual time spent:** ~25 minutes
 
 ### Issues Discovered
 - NestJS enabled permissive `CORS_ORIGIN` (`credentials: true`), letting browser scripts on the frontend origin call `POST /auth/login` directly and bypass Next.js BFF `HttpOnly` token isolation.
@@ -142,7 +142,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 2.2 estimated time:** ~1.5 hours
-- **Session 2.2 actual time spent:** _To be filled in by author_
+- **Session 2.2 actual time spent:** ~25 minutes
 
 ### Remaining Issues Closed
 - `ALLOW_REMOTE_TEST_DB=true` previously permitted remote `_test` databases without an exact hostname allowlist, automated tests ran using the privileged `dispatch` superuser/owner role (`CREATE DATABASE` inside Jest hooks), and `truncateAllTables()` checked `current_database()` without checking role privileges or recovery status.
@@ -170,7 +170,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 3 estimated time:** ~3 hours
-- **Session 3 actual time spent:** _To be filled in by author_
+- **Session 3 actual time spent:** ~45 minutes
 
 ### Features Implemented
 - **Shared Scheduling & Locking Engine (`apps/api/src/scheduling/scheduling.service.ts`, `scheduling.module.ts`):**
@@ -217,7 +217,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 3.1 estimated time:** ~1.5 hours
-- **Session 3.1 actual time spent:** _To be filled in by author_
+- **Session 3.1 actual time spent:** ~15 minutes
 
 ### Corrections & Features Implemented
 - **Deterministic Per-Job Event Sequence Schema & Migration ([`20261201030000_add_job_event_sequence`](../apps/api/prisma/migrations/20261201030000_add_job_event_sequence/migration.sql)):**
@@ -250,7 +250,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 3.2 estimated time:** ~0.5 hours
-- **Session 3.2 actual time spent:** _To be filled in by author_
+- **Session 3.2 actual time spent:** ~10 minutes
 
 ### Corrections & Hardening Implemented
 - **Migration History & Table-Count Inspection:** Verified `.env` (`DATABASE_URL` pointing to `localhost:5433/field_service_dispatch`, `TEST_DATABASE_URL` pointing to `localhost:5433/field_service_dispatch_test`, zero staging/production databases configured) and inspected row counts across every table in `field_service_dispatch` (`_prisma_migrations: 4`, `users: 2` containing only the deterministic `seed.ts` demo accounts `dispatcher@dispatch.local` and `technician@dispatch.local`, and `0` rows across `jobs`, `job_assignments`, `job_events`, `part_usages`, `late_alert_dismissals`, and `login_rate_limits`). Confirmed `field_service_dispatch` was disposable, amended [`20261201030000_add_job_event_sequence`](../apps/api/prisma/migrations/20261201030000_add_job_event_sequence/migration.sql) locally, recreated `field_service_dispatch_test` from pre-Session-3.1 schema, and recreated `field_service_dispatch` cleanly from committed migration history via `prisma migrate reset --force --skip-seed` (zero manual edits to `_prisma_migrations`) followed by `pnpm prisma:seed`.
@@ -273,7 +273,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 4 estimated time:** ~3 hours
-- **Session 4 actual time spent:** _To be filled in by author_
+- **Session 4 actual time spent:** ~1 hour
 
 ### Features Implemented
 - **Job Lifecycle State Machine (`apps/api/src/jobs/*`, `job-access.helper.ts`):**
@@ -305,7 +305,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 4.1 estimated time:** ~1.5 hours
-- **Session 4.1 actual time spent:** _To be filled in by author_
+- **Session 4.1 actual time spent:** 25 minutes
 
 ### Features Implemented
 - **Event-Type Metadata Allowlist (`apps/api/src/events/event-metadata.sanitizer.ts`, `job-event.service.ts`):**
@@ -329,7 +329,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 5 estimated time:** ~3 hours
-- **Session 5 actual time spent:** _To be filled in by author_
+- **Session 5 actual time spent:** ~1 hour
 
 ### Features Implemented
 - **Server-Side Search, Filtering & Sorting (`apps/api/src/common/utils/timezone.util.ts`, `apps/api/src/jobs/*`):**
@@ -363,7 +363,7 @@
 
 ### Estimated vs. Actual Time
 - **Session 6 estimated time:** ~2.5 hours
-- **Session 6 actual time spent:** _To be filled in by author_
+- **Session 6 actual time spent:** 2 hours 50 minutes
 
 ### Scope & Work Completed
 - **Phase 0 Audit & Hosting Port Resolution (`apps/api/src/common/config/env.config.ts`, `apps/api/src/main.ts`):**
@@ -390,5 +390,6 @@
   - Seeded Neon `neondb` via `apps/api/prisma/seed.ts` (`NODE_ENV=production`, `ALLOW_PRODUCTION_SEED=true`, `SEED_TARGET_DATABASE=neondb`): Run 1 on `-pooler` created 6 users before failing on `Transaction API error: Transaction not found`; after switching to the direct endpoint, Run 2 recovered idempotently (`users=6` with `created=0, unchanged=6`, `jobs_created=37`, `assignments_created=31`, `parts_created=21`, `events_created=153`, `dismissals_created=2`).
   - Executed headless Playwright Chromium live verification against `https://field-dispatch-service.vercel.app` and `https://field-dispatch-service.onrender.com`: verified `/health` (`200`, `438–698ms` initial / `145–160ms` warm), Dispatcher login + `HttpOnly`/`Secure`/`SameSite=Lax`/`Path=/` cookie, KPIs/workload (`Vikram Patel: 0` active)/14-day trend, `/alerts` (4 active incl. re-alerted `v2`, dismissed `v1` suppressed), `/jobs` (35 non-archived vs 37 total, search/filter/sort), `409 SCHEDULING_CONFLICT` probe, parts/notes/6-event timeline & `job-37` reassignment events, CSV export (`no-store`, formula-hyphen neutralization), Technician RBAC isolation (`403`/`404`, Priya 7 jobs, Vikram 1 completed / 0 active), CSRF `403`, direct API `401` with no `Access-Control-Allow-Origin`/`x-powered-by`, `17` JS bundle URL hygiene checks, login rate limit (`429` + `Retry-After`), and zero console/page/5xx errors.
 
-### Remaining Security Caveat
-- Neon PostgreSQL password rotation was skipped after initial connection setup during provisioning; rotate the Neon password and update Render `DATABASE_URL` plus GitHub Environment `production` secret post-review.
+### Post-Deployment Credential Update & Time Summary (2026-12-01)
+- **Phase time tracking completed:** Total tracked actual time across Sessions 1–6 equals **~10 hours 21 minutes** (`1h 54m` Session 1 + `~2h 02m` Sessions 2–2.2 + `~1h 10m` Sessions 3–3.2 + `~1h 25m` Sessions 4–4.1 + `~1h` Session 5 + `2h 50m` Session 6).
+- **Neon PostgreSQL password rotated:** After initial Session 6 provisioning, the Neon database password was rotated in the Neon Console. A live HTTP probe of `https://field-dispatch-service.onrender.com/health` at `2026-12-01T18:07:30.304Z` returned `200 OK` (`{"status":"ok","database":"connected"}`), confirming Render `DATABASE_URL` connectivity (`https://field-dispatch-service.vercel.app/login` also returned `200 OK`). Confirm GitHub Environment `production` secret `PRODUCTION_DATABASE_URL` matches the rotated credential before running `.github/workflows/migrate-production.yml`.

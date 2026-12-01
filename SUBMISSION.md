@@ -3,7 +3,7 @@
 ## Status Summary
 
 - **Session 6 Deployment & Verification Status:** **COMPLETE** (hosted PostgreSQL `neondb` on Neon AWS `ap-southeast-1`, NestJS API on Render `singapore`, and Next.js App Router + BFF on Vercel are deployed, migrated, seeded with the 37-job demo dataset, verified end-to-end against the live HTTPS deployment at `2026-12-01 19:21–19:22 IST`, and covered by passing local tests and GitHub Actions CI).
-- **Important Security Caveat:** Database password rotation on Neon was skipped after initial connection setup during provisioning; rotating the Neon password and updating `DATABASE_URL` in Render and GitHub Environment `production` (`PRODUCTION_DATABASE_URL`) is recommended post-review (see [`Known limitations`](#known-limitations)).
+- **Post-Deployment Credential Rotation:** The Neon database password was rotated in the Neon Console (`2026-12-01`) after initial provisioning, and a live probe of [`/health`](https://field-dispatch-service.onrender.com/health) at `2026-12-01T18:07:30.304Z` returned `200 OK` (`{"status":"ok","database":"connected"}`), confirming hosted Render API connectivity (`https://field-dispatch-service.vercel.app/login` also returned `200 OK`).
 
 ---
 
@@ -161,7 +161,7 @@ Repeat execution returned `jobs_created=0, jobs_unchanged=37` without duplicatin
 
 ## Known limitations
 
-- **Skipped Neon PostgreSQL password rotation:** Database password rotation on Neon was skipped after initial provisioning; the Neon password should be rotated in the Neon Console and updated in Render (`DATABASE_URL`) and GitHub Environment `production` (`PRODUCTION_DATABASE_URL`) before sharing further or long-term operation.
+- **Unverified CI secret parity after DB rotation:** Live Render `/health` (`200 OK`, `database: connected` at `2026-12-01T18:07:30.304Z`) confirms Render `DATABASE_URL` matches the rotated Neon password, whereas `PRODUCTION_DATABASE_URL` in GitHub Environment `production` is not readable from local Git tooling and has not been re-tested via `.github/workflows/migrate-production.yml` after the rotation.
 - **Stateless 15-minute JWT logout trade-off:** `POST /auth/logout` clears the browser `HttpOnly` cookie and `JwtStrategy` checks `user.isActive` against PostgreSQL on every request, while an extracted raw bearer token remains valid until its `15m` expiry unless an explicit token revocation table is introduced later.
 - **Per-instance BFF login IP pre-check:** `rate-limit-bff.ts` is process-local in memory across Vercel serverless invocations; durable cross-instance throttling is enforced atomically in PostgreSQL `login_rate_limits` on the NestJS API.
 
@@ -169,11 +169,18 @@ Repeat execution returned `jobs_created=0, jobs_unchanged=37` without duplicatin
 
 ## How much time did you actually spend?
 
-_Session 1 was recorded at 1 hour 54 minutes in [`docs/plan.md`](docs/plan.md); total combined time across Sessions 2–6 was not externally tracked and is left to be filled in by the author._
+**Total across all sessions: ~10 hours 21 minutes** (as recorded per phase in [`docs/plan.md`](docs/plan.md); sub-session estimates marked `~` reflect author-tracked durations):
+
+- **Session 1** (Foundation & Database Design): `1 hour 54 minutes`
+- **Session 2 / 2.1 / 2.2** (Auth, BFF, RBAC, Job CRUD, Security & Config Hardening): `~2 hours 2 minutes` (`~1.2 hours` + `~25 minutes` + `~25 minutes`)
+- **Session 3 / 3.1 / 3.2** (Technician Assignment, Scheduling Engine, Event Sequencing, Migration Atomicity): `~1 hour 10 minutes` (`~45 minutes` + `~15 minutes` + `~10 minutes`)
+- **Session 4 / 4.1** (Lifecycle State Machine, Parts Used, Notes, Timeline, Metadata Sanitizer, CI): `~1 hour 25 minutes` (`~1 hour` + `25 minutes`)
+- **Session 5** (Dashboard Analytics, Search/Filter/Sort, Bulk Dispatch, CSV Export, Late Alerts): `~1 hour`
+- **Session 6** (Demo Dataset, Hosted Deployment Setup, Cloud Verification & Submission): `2 hours 50 minutes`
 
 ## What would you do next, with another 12 hours?
 
-1. Rotate the Neon database password in Neon Console, update `DATABASE_URL` across Render and GitHub Environment `production`, and confirm `/health` + `migrate-production.yml` status cleanly afterwards.
+1. Verify `PRODUCTION_DATABASE_URL` in GitHub Environment `production` reflects the rotated Neon password before the next `.github/workflows/migrate-production.yml` run and add a read-only post-rotation smoke check across Vercel + Render + Neon.
 2. Add an optional server-side JWT token revocation / refresh-token rotation store (`jti` denylist or opaque session table) so logout invalidates copied bearer tokens immediately.
 3. Add explicit `pg_trgm` GIN indexing on job search columns and a scheduled retention cleanup job for expired `login_rate_limits` entries as dataset volume grows beyond demo scale.
 
