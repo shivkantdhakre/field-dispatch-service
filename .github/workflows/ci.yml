@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify API, Web, Prisma & E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: dispatch_ci_admin
+          POSTGRES_PASSWORD: ci_ephemeral_pg_local_only
+          POSTGRES_DB: field_service_dispatch_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U dispatch_ci_admin -d field_service_dispatch_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure ephemeral CI environment
+        run: |
+          umask 077
+          TEST_ROLE_PASSWORD="$(openssl rand -hex 24)"
+          JWT_SECRET="$(openssl rand -hex 48)"
+          IP_SECRET="$(openssl rand -hex 48)"
+          RATE_LIMIT_SECRET="$(openssl rand -hex 48)"
+          SEED_DISP_PASS="$(openssl rand -hex 24)"
+          SEED_TECH_PASS="$(openssl rand -hex 24)"
+
+          echo "::add-mask::${TEST_ROLE_PASSWORD}"
+          echo "::add-mask::${JWT_SECRET}"
+          echo "::add-mask::${IP_SECRET}"
+          echo "::add-mask::${RATE_LIMIT_SECRET}"
+          echo "::add-mask::${SEED_DISP_PASS}"
+          echo "::add-mask::${SEED_TECH_PASS}"
+
+          {
+            echo "POSTGRES_USER=dispatch_ci_admin"
+            echo "POSTGRES_PASSWORD=ci_ephemeral_pg_local_only"
+            echo "POSTGRES_DB=field_service_dispatch_ci"
+            echo "POSTGRES_PORT=5432"
+            echo "DATABASE_URL=postgresql://dispatch_ci_admin:ci_ephemeral_pg_local_only@localhost:5432/field_service_dispatch_ci?schema=public"
+            echo "API_PORT=3001"
+            echo "APP_TIMEZONE=Asia/Kolkata"
+            echo "JWT_ACCESS_SECRET=${JWT_SECRET}"
+            echo "JWT_ACCESS_TTL=15m"
+            echo "APP_ORIGIN=http://localhost:3000"
+            echo "BACKEND_API_URL=http://localhost:3001"
+            echo "BFF_CLIENT_IP_SECRET=${IP_SECRET}"
+            echo "LOGIN_RATE_LIMIT_HMAC_SECRET=${RATE_LIMIT_SECRET}"
+            echo "TRUST_PROXY_HOPS=0"
+            echo "TRUST_PROXY_CIDRS="
+            echo "ALLOW_REMOTE_TEST_DB=false"
+            echo "TEST_DATABASE_ALLOWED_HOSTS="
+            echo "TEST_DATABASE_URL=postgresql://dispatch_ci_test:${TEST_ROLE_PASSWORD}@localhost:5432/field_service_dispatch_ci_test?schema=public"
+            echo "SEED_DISPATCHER_EMAIL=dispatcher@dispatch.local"
+            echo "SEED_DISPATCHER_PASSWORD=${SEED_DISP_PASS}"
+            echo "SEED_TECHNICIAN_EMAIL=technician@dispatch.local"
+            echo "SEED_TECHNICIAN_PASSWORD=${SEED_TECH_PASS}"
+          } > .env
+
+      - name: Validate Prisma schema and generate client
+        run: |
+          pnpm prisma:validate
+          pnpm prisma:generate
+
+      - name: Deploy Prisma migrations to ephemeral base database
+        run: |
+          pnpm prisma:deploy
+          pnpm prisma:status
+
+      - name: Provision isolated least-privilege _test database
+        run: |
+          pnpm --filter api test:provision-db
+          set -a
+          source .env
+          set +a
+          DATABASE_URL="${TEST_DATABASE_URL}" pnpm --filter api exec prisma migrate deploy
+          DATABASE_URL="${TEST_DATABASE_URL}" pnpm --filter api exec prisma migrate status
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build production bundles
+        run: pnpm build
+
+      - name: Run backend Jest unit and PostgreSQL E2E tests
+        run: pnpm test
+
+      - name: Install Playwright Chromium browser
+        run: pnpm --filter web exec playwright install chromium --with-deps
+
+      - name: Run Playwright Chromium E2E tests
+        run: pnpm --filter web test:e2e
