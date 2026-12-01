@@ -637,16 +637,33 @@ describe('Session 2 Auth, RBAC, Job Management & PostgreSQL Transactions (e2e)',
         .spyOn(prisma, '$transaction')
         .mockImplementationOnce(async (fn: unknown) => {
           return originalTx(async (tx) => {
-            const wrappedTx = {
-              ...tx,
-              job: tx.job,
-              jobEvent: {
-                ...tx.jobEvent,
-                create: async () => {
-                  throw new Error('Simulated event insert failure');
-                },
+            const wrappedTx = new Proxy(tx, {
+              get(target, prop, receiver) {
+                if (prop === 'jobEvent') {
+                  return new Proxy(target.jobEvent, {
+                    get(eventTarget, eventProp, eventReceiver) {
+                      if (eventProp === 'create') {
+                        return async () => {
+                          throw new Error('Simulated event insert failure');
+                        };
+                      }
+                      const val = Reflect.get(
+                        eventTarget,
+                        eventProp,
+                        eventReceiver,
+                      );
+                      return typeof val === 'function'
+                        ? val.bind(eventTarget)
+                        : val;
+                    },
+                  });
+                }
+                const value = Reflect.get(target, prop, receiver);
+                return typeof value === 'function'
+                  ? value.bind(target)
+                  : value;
               },
-            };
+            });
             return (fn as (client: unknown) => Promise<unknown>)(wrappedTx);
           });
         });
