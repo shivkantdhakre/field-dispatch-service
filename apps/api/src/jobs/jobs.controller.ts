@@ -21,6 +21,7 @@ import type {
 } from './dto/job-response.dto';
 import { ListJobsQueryDto } from './dto/list-jobs-query.dto';
 import { ListMyJobsQueryDto } from './dto/list-my-jobs-query.dto';
+import { TransitionJobStatusDto } from './dto/transition-job-status.dto';
 import { UpdateJobDto } from './dto/update-job.dto';
 import { JobsService } from './jobs.service';
 
@@ -70,6 +71,16 @@ export class JobsController {
     @CurrentUser() actor: SafeUser,
   ): Promise<JobResponseDto> {
     return this.jobsService.update(id, dto, actor);
+  }
+
+  @Roles(UserRole.TECHNICIAN)
+  @Patch(':id/status')
+  transitionStatus(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: TransitionJobStatusDto,
+    @CurrentUser() actor: SafeUser,
+  ): Promise<JobResponseDto> {
+    return this.jobsService.transitionStatus(id, dto, actor);
   }
 
   @Roles(UserRole.DISPATCHER)

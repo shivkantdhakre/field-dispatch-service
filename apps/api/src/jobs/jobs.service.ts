@@ -26,11 +26,18 @@ import type {
 } from './dto/job-response.dto';
 import type { ListJobsQueryDto } from './dto/list-jobs-query.dto';
 import type { ListMyJobsQueryDto } from './dto/list-my-jobs-query.dto';
+import type { TransitionJobStatusDto } from './dto/transition-job-status.dto';
 import type { UpdateJobDto } from './dto/update-job.dto';
 import {
   JOB_RESPONSE_INCLUDE,
   mapJobToResponseDto,
 } from './job-response.mapper';
+
+const ALLOWED_LIFECYCLE_TRANSITIONS: Partial<Record<JobStatus, JobStatus>> = {
+  [JobStatus.ASSIGNED]: JobStatus.EN_ROUTE,
+  [JobStatus.EN_ROUTE]: JobStatus.ON_SITE,
+  [JobStatus.ON_SITE]: JobStatus.COMPLETED,
+};
 
 @Injectable()
 export class JobsService {
@@ -528,6 +535,170 @@ export class JobsService {
     }, JOB_MUTATION_TX_OPTIONS);
 
     return mapJobToResponseDto(restored);
+  }
+
+  async transitionStatus(
+    id: string,
+    dto: TransitionJobStatusDto,
+    actor: SafeUser,
+  ): Promise<JobResponseDto> {
+    if (actor.role !== UserRole.TECHNICIAN) {
+      throw new ForbiddenException(
+        'Only technicians can perform job lifecycle transitions',
+      );
+    }
+
+    const expectedUpdatedAt = this.parseIsoDateOrThrow(
+      dto.expectedUpdatedAt,
+      'expectedUpdatedAt',
+    );
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.schedulingService.lockJobRowsForUpdate(tx, [id]);
+
+      const existing = await tx.job.findUnique({
+        where: { id },
+        include: JOB_RESPONSE_INCLUDE,
+      });
+
+      if (!existing) {
+        throw new NotFoundException('Job not found');
+      }
+
+      const activeAssignments = await tx.jobAssignment.findMany({
+        where: { jobId: id, unassignedAt: null },
+        select: { id: true, technicianId: true },
+      });
+
+      const isAssignedToActor = activeAssignments.some(
+        (assignment) => assignment.technicianId === actor.id,
+      );
+      if (!isAssignedToActor) {
+        throw new NotFoundException('Job not found');
+      }
+
+      if (existing.archivedAt !== null) {
+        throw new ConflictException(
+          'Archived jobs cannot undergo lifecycle transitions',
+        );
+      }
+
+      if (expectedUpdatedAt.getTime() !== existing.updatedAt.getTime()) {
+        throw new ConflictException(
+          'Job was modified concurrently. Refresh and retry your status update.',
+        );
+      }
+
+      if (existing.status === JobStatus.COMPLETED) {
+        throw new ConflictException(
+          'Completed jobs cannot transition to another status',
+        );
+      }
+
+      const nextAllowedStatus = ALLOWED_LIFECYCLE_TRANSITIONS[existing.status];
+      if (nextAllowedStatus !== dto.status) {
+        throw new ConflictException(
+          `Invalid lifecycle transition from ${existing.status} to ${dto.status}`,
+        );
+      }
+
+      if (dto.status !== JobStatus.COMPLETED) {
+        if (dto.completionNote !== undefined) {
+          throw new BadRequestException(
+            'completionNote can only be provided when completing a job',
+          );
+        }
+
+        const saved = await tx.job.update({
+          where: { id: existing.id },
+          data: { status: dto.status },
+          include: JOB_RESPONSE_INCLUDE,
+        });
+
+        await this.jobEventService.recordEvent(tx, {
+          jobId: saved.id,
+          actorId: actor.id,
+          eventType: JobEventType.STATUS_CHANGED,
+          previousStatus: existing.status,
+          newStatus: dto.status,
+          metadata: {
+            previousStatus: existing.status,
+            newStatus: dto.status,
+          },
+        });
+
+        return saved;
+      }
+
+      const completionNote = dto.completionNote?.trim() ?? '';
+      if (!completionNote) {
+        throw new BadRequestException(
+          'completionNote is required when completing a job',
+        );
+      }
+
+      // Lock all affected technician rows in sorted UUID order (strictly after job lock)
+      // so completion coordinates atomically with concurrent scheduling checks on other jobs.
+      const affectedTechIds = activeAssignments.map(
+        (assignment) => assignment.technicianId,
+      );
+      await this.schedulingService.lockTechnicianRowsForUpdate(
+        tx,
+        affectedTechIds,
+      );
+
+      const recheckedAssignments = await tx.jobAssignment.findMany({
+        where: { jobId: id, unassignedAt: null },
+        select: { technicianId: true },
+      });
+
+      if (
+        !recheckedAssignments.some(
+          (assignment) => assignment.technicianId === actor.id,
+        )
+      ) {
+        throw new NotFoundException('Job not found');
+      }
+
+      const partsCount = await tx.partUsage.count({
+        where: { jobId: existing.id },
+      });
+      if (partsCount < 1) {
+        throw new ConflictException(
+          'At least one part used must be recorded before completing a job',
+        );
+      }
+
+      const completedAt =
+        await this.schedulingService.getTransactionTimestamp(tx);
+
+      const saved = await tx.job.update({
+        where: { id: existing.id },
+        data: {
+          status: JobStatus.COMPLETED,
+          completionNote,
+          completedAt,
+        },
+        include: JOB_RESPONSE_INCLUDE,
+      });
+
+      await this.jobEventService.recordEvent(tx, {
+        jobId: saved.id,
+        actorId: actor.id,
+        eventType: JobEventType.JOB_COMPLETED,
+        previousStatus: JobStatus.ON_SITE,
+        newStatus: JobStatus.COMPLETED,
+        metadata: {
+          completionNote,
+          completedAt: completedAt.toISOString(),
+          partsCount,
+        },
+      });
+
+      return saved;
+    }, JOB_MUTATION_TX_OPTIONS);
+
+    return mapJobToResponseDto(updated);
   }
 
   private parseIsoDateOrThrow(raw: string, fieldName: string): Date {
