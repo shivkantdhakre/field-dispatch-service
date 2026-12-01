@@ -16,9 +16,16 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   JOB_MUTATION_TX_OPTIONS,
   normalizeSortedUuids,
+  type ScheduleConflictDetail,
   SchedulingService,
 } from '../scheduling/scheduling.service';
 import type { AssignTechnicianDto } from './dto/assign-technician.dto';
+import type { BulkAssignJobsDto } from './dto/bulk-assign-jobs.dto';
+import type {
+  BulkAssignErrorCode,
+  BulkAssignJobResultDto,
+  BulkAssignResponseDto,
+} from './dto/bulk-assign-response.dto';
 import type { ReassignTechnicianDto } from './dto/reassign-technician.dto';
 
 @Injectable()
@@ -464,5 +471,151 @@ export class AssignmentsService {
       // Step 10: Return committed job snapshot
       return mapJobToResponseDto(updatedJob);
     }, JOB_MUTATION_TX_OPTIONS);
+  }
+
+  /**
+   * Bulk-assigns a single validated active technician across up to 50 jobs.
+   * Each job executes in its own transaction via `assign()` in request order so
+   * conflicts on one job never roll back prior successful assignments, and
+   * earlier committed assignments immediately inform subsequent overlap checks.
+   */
+  async bulkAssign(
+    dto: BulkAssignJobsDto,
+    actor: SafeUser,
+  ): Promise<BulkAssignResponseDto> {
+    const normalizedTechId = dto.technicianId.trim().toLowerCase();
+
+    const targetTech = await this.prisma.user.findUnique({
+      where: { id: normalizedTechId },
+      select: {
+        id: true,
+        role: true,
+        isActive: true,
+      },
+    });
+
+    if (!targetTech) {
+      throw new NotFoundException('Technician not found');
+    }
+
+    if (targetTech.role !== UserRole.TECHNICIAN) {
+      throw new BadRequestException(
+        'Only users with the TECHNICIAN role can be assigned to jobs',
+      );
+    }
+
+    if (!targetTech.isActive) {
+      throw new ConflictException(
+        'Inactive technicians cannot receive new job assignments',
+      );
+    }
+
+    const results: BulkAssignJobResultDto[] = [];
+    let succeeded = 0;
+    let failed = 0;
+
+    for (const rawJobId of dto.jobIds) {
+      const jobId = rawJobId.trim().toLowerCase();
+      try {
+        await this.assign(jobId, { technicianId: normalizedTechId }, actor);
+        succeeded += 1;
+        results.push({
+          jobId,
+          success: true,
+          message: 'Technician assigned successfully',
+        });
+      } catch (error) {
+        const mapped = this.mapBulkAssignDomainException(error);
+        if (!mapped) {
+          // Unexpected infrastructure/database errors must not be disguised as domain conflicts.
+          throw error;
+        }
+        failed += 1;
+        results.push({
+          jobId,
+          success: false,
+          code: mapped.code,
+          message: mapped.message,
+          ...(mapped.conflict ? { conflict: mapped.conflict } : {}),
+        });
+      }
+    }
+
+    return {
+      summary: {
+        total: dto.jobIds.length,
+        succeeded,
+        failed,
+      },
+      results,
+    };
+  }
+
+  private mapBulkAssignDomainException(error: unknown): {
+    code: BulkAssignErrorCode;
+    message: string;
+    conflict?: ScheduleConflictDetail;
+  } | null {
+    if (
+      !(error instanceof NotFoundException) &&
+      !(error instanceof ConflictException) &&
+      !(error instanceof BadRequestException)
+    ) {
+      return null;
+    }
+
+    const response = error.getResponse();
+    const record =
+      typeof response === 'object' && response !== null
+        ? (response as Record<string, unknown>)
+        : null;
+
+    const rawMessage =
+      typeof response === 'string'
+        ? response
+        : typeof record?.message === 'string'
+          ? record.message
+          : Array.isArray(record?.message)
+            ? record.message.join(', ')
+            : error.message;
+
+    const rawCode = typeof record?.code === 'string' ? record.code : '';
+    if (rawCode === 'SCHEDULING_CONFLICT') {
+      return {
+        code: 'SCHEDULE_CONFLICT',
+        message: rawMessage,
+        conflict: record?.conflict as ScheduleConflictDetail | undefined,
+      };
+    }
+
+    if (error instanceof NotFoundException) {
+      if (rawMessage.toLowerCase().includes('technician')) {
+        return { code: 'TECHNICIAN_NOT_FOUND', message: rawMessage };
+      }
+      return { code: 'JOB_NOT_FOUND', message: rawMessage };
+    }
+
+    if (error instanceof BadRequestException) {
+      if (rawMessage.toLowerCase().includes('technician')) {
+        return { code: 'INVALID_TECHNICIAN_ROLE', message: rawMessage };
+      }
+      return { code: 'ASSIGNMENT_REJECTED', message: rawMessage };
+    }
+
+    const lower = rawMessage.toLowerCase();
+    if (lower.includes('archived')) {
+      return { code: 'JOB_ARCHIVED', message: rawMessage };
+    }
+    if (lower.includes('completed')) {
+      return { code: 'JOB_COMPLETED', message: rawMessage };
+    }
+    if (lower.includes('already assigned')) {
+      return { code: 'ALREADY_ASSIGNED', message: rawMessage };
+    }
+    if (lower.includes('inactive')) {
+      return { code: 'TECHNICIAN_INACTIVE', message: rawMessage };
+    }
+
+    return { code: 'ASSIGNMENT_REJECTED', message: rawMessage };
   }
 }

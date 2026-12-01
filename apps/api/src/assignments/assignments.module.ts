@@ -3,10 +3,11 @@ import { EventsModule } from '../events/events.module';
 import { SchedulingModule } from '../scheduling/scheduling.module';
 import { AssignmentsController } from './assignments.controller';
 import { AssignmentsService } from './assignments.service';
+import { BulkAssignmentsController } from './bulk-assignments.controller';
 
 @Module({
   imports: [SchedulingModule, EventsModule],
-  controllers: [AssignmentsController],
+  controllers: [AssignmentsController, BulkAssignmentsController],
   providers: [AssignmentsService],
   exports: [AssignmentsService],
 })
