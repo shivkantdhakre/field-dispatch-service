@@ -242,3 +242,26 @@
 ### Remaining Limitations
 - Cloud deployment environments (Vercel, Render, managed PostgreSQL) were not exercised in this local pass.
 - Sessions 4–6 features remain deferred.
+
+
+---
+
+## 9. Session 3.2: Fix Migration Atomicity
+
+### Estimated vs. Actual Time
+- **Session 3.2 estimated time:** ~0.5 hours
+- **Session 3.2 actual time spent:** _To be filled in by author_
+
+### Corrections & Hardening Implemented
+- **Migration History Inspection:** Verified `.env` (`DATABASE_URL` pointing to `localhost:5433/field_service_dispatch`, `TEST_DATABASE_URL` pointing to `localhost:5433/field_service_dispatch_test`, zero staging/production databases configured) and inspected `_prisma_migrations` and row counts (`0` jobs, `0` events) before amending [`20261201030000_add_job_event_sequence`](../apps/api/prisma/migrations/20261201030000_add_job_event_sequence/migration.sql) locally and recreating `field_service_dispatch_test` from pre-Session-3.1 schema.
+- **Explicit PostgreSQL Transaction Boundaries (`migration.sql`):** Wrapped all operations—column additions, `ALTER TABLE "job_events" DISABLE TRIGGER "trg_job_events_append_only"`, backfill `UPDATE`, `ALTER TABLE "job_events" ENABLE TRIGGER "trg_job_events_append_only"`, parent `jobs.last_event_sequence` synchronization, `NOT NULL` / `CHECK` constraints, and `CREATE UNIQUE INDEX "uq_job_events_job_sequence"`—inside explicit PostgreSQL `BEGIN;` and `COMMIT;` boundaries.
+- **Automated Migration Atomicity & Failure-Path Rollback Test (`apps/api/test/job-event-sequence.e2e-spec.ts`):** Added test `4.7 Migration atomicity & failure-path rollback` verifying explicit `BEGIN;`/`COMMIT;` structure in the real `migration.sql` file, simulating an exception right after `DISABLE TRIGGER "trg_job_events_append_only"` inside an isolated temporary schema on `field_service_dispatch_test` to prove full rollback (trigger stays enabled `'O'`, zero partial columns/index, `UPDATE` blocked), and asserting clean backfill + counter sync + re-enabled trigger on success.
+
+### Tests Executed
+- **Fresh Pre-Session-3.1 Database & Failure-Path Rollback Verification (isolated `field_service_dispatch_test` with `dispatch_test`):**
+  - Applied pre-Session-3.1 migrations (`0`–`2`) with seeded timestamp-tie events, verified `ON_ERROR_STOP=1` failure right after `DISABLE TRIGGER` leaves `trg_job_events_append_only` enabled and zero schema mutations applied, then ran `prisma migrate deploy` and `prisma migrate diff` (`No difference detected`).
+- **Full Regression Pipeline:** `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` (including `job-event-sequence.e2e-spec.ts`), and headless Chromium `pnpm --filter web test:e2e`.
+
+### Remaining Limitations
+- Local `field_service_dispatch` retained its existing `_prisma_migrations` record for `20261201030000_add_job_event_sequence` without destructive reset (`prisma migrate status` and `prisma migrate deploy` remain clean).
+- Cloud deployment environments (Vercel, Render, managed PostgreSQL) remain deferred to Session 6.

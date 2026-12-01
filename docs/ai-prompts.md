@@ -164,3 +164,23 @@ Requested targeted Session 3.1 hardening and verification without starting Sessi
 - **Auth rollback spy compatibility (`auth-rbac-jobs.e2e-spec.ts`):** Updated the existing `{ ...tx }` mock in `auth-rbac-jobs.e2e-spec.ts` to use `new Proxy(tx, ...)` so `JobEventService`'s `$queryRaw` sequence allocation executes and rolls back cleanly inside PostgreSQL.
 - **Prisma `createdAt` behavior in test 4.3:** Verified that Prisma `@default(now())` passes JS timestamps per query (causing 7ms differences between consecutive calls in one transaction); expanded test 4.3 to verify both 3 `JobEventService` calls and 2 `CURRENT_TIMESTAMP` inserts sharing an identical DB timestamp receive consecutive sequences `1..6`.
 - **Playwright strict-mode & fixture email constraint:** Fixed a test fixture email typo tripped by `chk_users_email_normalized` and scoped navigation locators to `Primary navigation` to avoid duplicate link strict-mode matches; verified `pnpm test` (**10 suites, 77 tests**) and `pnpm --filter web test:e2e` (**1 passed in headless Chromium**), plus `prisma:validate`, `prisma:status`, `prisma:generate`, `prisma migrate diff`, `typecheck`, `lint`, and `build`.
+
+
+---
+
+## 9. Session 3.2 — Fix Migration Atomicity
+
+### Prompt
+Requested targeted fix for migration atomicity in `20261201030000_add_job_event_sequence` without altering sequencing logic, scheduling, or unrelated features:
+1. Inspect migration history first to confirm whether `20261201030000_add_job_event_sequence` reached any shared, staging, or production database before amending or adding a corrective migration.
+2. Wrap all operations in `20261201030000_add_job_event_sequence/migration.sql` inside explicit PostgreSQL `BEGIN;` and `COMMIT;` boundaries around `DISABLE TRIGGER`, historical backfill, and `ENABLE TRIGGER`.
+3. Verify failure-path rollback after disabling the append-only trigger and re-run the migration from the pre-Session-3.1 schema on a fresh isolated `_test` database.
+4. Run the full regression pipeline, update migration docs, and commit/push incrementally.
+
+### What was generated / changed
+- **Migration (`apps/api/prisma/migrations/20261201030000_add_job_event_sequence/migration.sql`):** Wrapped the entire migration script in explicit PostgreSQL `BEGIN;` and `COMMIT;` transaction boundaries.
+- **Migration Verification Test (`apps/api/test/job-event-sequence.e2e-spec.ts`):** Added test `4.7 Migration atomicity & failure-path rollback` testing deliberate failure right after `DISABLE TRIGGER "trg_job_events_append_only"`, confirming complete transaction rollback (trigger enabled, no partial schema artifacts), and verifying clean backfill + counter sync + trigger enforcement on success.
+- **Docs (`docs/schema.md`, `docs/decisions.md`, `docs/plan.md`, `docs/ai-prompts.md`):** Documented explicit `BEGIN;`/`COMMIT;` transaction boundaries, failure-rollback guarantees, and Session 3.2 verification.
+
+### What was corrected & manually verified
+- **PostgreSQL `psql` execution & Playwright parity:** Confirmed `field_service_dispatch` (`0` jobs, `0` events) was only a local DB with no staging/prod targets configured, tested failure-path rollback and fresh pre-Session-3.1 migration via `psql -v ON_ERROR_STOP=1` and `prisma migrate deploy` against isolated `field_service_dispatch_test` (`dispatch_test`), and ran the full Prisma, TypeScript, lint, build, backend Jest (`pnpm test`), and Playwright Chromium (`pnpm --filter web test:e2e`) verification suite.
