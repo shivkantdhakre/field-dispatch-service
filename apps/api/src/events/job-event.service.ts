@@ -26,6 +26,7 @@ import type {
   PaginatedJobEventsResponseDto,
 } from './dto/job-event-response.dto';
 import type { ListJobEventsQueryDto } from './dto/list-job-events-query.dto';
+import { sanitizeEventMetadata } from './event-metadata.sanitizer';
 
 export interface RecordJobEventInput {
   jobId: string;
@@ -34,13 +35,6 @@ export interface RecordJobEventInput {
   previousStatus?: JobStatus | null;
   newStatus?: JobStatus | null;
   metadata?: Prisma.InputJsonValue;
-}
-
-function toSafeMetadataObject(raw: Prisma.JsonValue): Record<string, unknown> {
-  if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
-    return raw as Record<string, unknown>;
-  }
-  return {};
 }
 
 @Injectable()
@@ -202,7 +196,7 @@ export class JobEventService {
       eventType: event.eventType,
       previousStatus: event.previousStatus,
       newStatus: event.newStatus,
-      metadata: toSafeMetadataObject(event.metadata),
+      metadata: sanitizeEventMetadata(event.eventType, event.metadata),
       createdAt: event.createdAt.toISOString(),
       actor: {
         id: event.actor.id,

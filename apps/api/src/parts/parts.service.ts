@@ -135,7 +135,7 @@ export class PartsService {
     const [parts, total] = await Promise.all([
       this.prisma.partUsage.findMany({
         where: { jobId },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: pageSize,
         include: {
