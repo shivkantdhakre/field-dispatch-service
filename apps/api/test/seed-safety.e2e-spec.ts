@@ -3,7 +3,11 @@ import { JobPriority, JobStatus, UserRole } from '@prisma/client';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { seedUuid } from '../prisma/demo-dataset';
-import { seedDemoAccounts, seedDemoDataset } from '../prisma/seed';
+import {
+  parseSeedDatabaseUrl,
+  seedDemoAccounts,
+  seedDemoDataset,
+} from '../prisma/seed';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './helpers/create-test-app';
 import {
@@ -124,6 +128,7 @@ describe('Demo Operational Dataset Seeding, Idempotency & Cloud API Readiness (e
   let app: INestApplication;
   let server: App;
   let prisma: PrismaService;
+  let expectedTestDbName: string;
 
   const dispEmail = 'demo.disp@dispatch.local';
   const dispPass = 'DemoDispPass!2026';
@@ -140,7 +145,7 @@ describe('Demo Operational Dataset Seeding, Idempotency & Cloud API Readiness (e
     return {
       NODE_ENV: 'test',
       DATABASE_URL: process.env.DATABASE_URL,
-      SEED_TARGET_DATABASE: 'field_service_dispatch_test',
+      SEED_TARGET_DATABASE: expectedTestDbName,
       APP_TIMEZONE: 'Asia/Kolkata',
       SEED_DISPATCHER_NAME: 'Meera Deshmukh',
       SEED_DISPATCHER_EMAIL: dispEmail,
@@ -153,7 +158,8 @@ describe('Demo Operational Dataset Seeding, Idempotency & Cloud API Readiness (e
   }
 
   beforeAll(async () => {
-    await prepareIsolatedTestDatabase();
+    const testDbUrl = await prepareIsolatedTestDatabase();
+    expectedTestDbName = parseSeedDatabaseUrl(testDbUrl).databaseName;
     app = await createTestApp();
     server = app.getHttpServer() as App;
     prisma = app.get(PrismaService);
@@ -200,7 +206,7 @@ describe('Demo Operational Dataset Seeding, Idempotency & Cloud API Readiness (e
 
     try {
       const first = await seedDemoDataset(prisma, seedEnv);
-      expect(first.targetDatabase).toBe('field_service_dispatch_test');
+      expect(first.targetDatabase).toBe(expectedTestDbName);
       expect(first.userCount).toBe(6);
       expect(first.usersCreated).toBe(6);
       expect(first.jobsCreated).toBe(37);
@@ -212,7 +218,7 @@ describe('Demo Operational Dataset Seeding, Idempotency & Cloud API Readiness (e
 
       // Verify logs never expose any plaintext passwords or Argon2 hashes
       const printed = logSpy.mock.calls.flat().join('\n');
-      expect(printed).toContain('field_service_dispatch_test');
+      expect(printed).toContain(expectedTestDbName);
       expect(printed).not.toContain('$argon2id$');
       expect(printed).not.toContain(dispPass);
       expect(printed).not.toContain(arjunPass);
