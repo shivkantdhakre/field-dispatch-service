@@ -8,11 +8,14 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 import { validateEnv } from './common/config/env.config';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { EventsModule } from './events/events.module';
 import { HealthModule } from './health/health.module';
 import { JobsModule } from './jobs/jobs.module';
+import { LateAlertsModule } from './late-alerts/late-alerts.module';
 import { PartsModule } from './parts/parts.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ReportsModule } from './reports/reports.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -30,10 +33,13 @@ import { UsersModule } from './users/users.module';
     HealthModule,
     UsersModule,
     AuthModule,
-    JobsModule,
     AssignmentsModule,
+    JobsModule,
     PartsModule,
     EventsModule,
+    LateAlertsModule,
+    DashboardModule,
+    ReportsModule,
   ],
   providers: [
     {
