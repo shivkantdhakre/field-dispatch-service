@@ -379,11 +379,16 @@
 - **Documentation & Submission (`docs/architecture.md`, `docs/decisions.md`, `docs/plan.md`, `docs/ai-prompts.md`, `SUBMISSION.md`):**
   - Updated all architecture/decision/plan/AI-prompt records and prepared `SUBMISSION.md` honestly distinguishing local/CI verification from pending manual cloud provisioning.
 
-### Actual Verification Performed (Local & CI)
+### Actual Verification Performed (Local, CI & Live Cloud)
 - `pnpm install --frozen-lockfile`, `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, and `pnpm build` (`nest build` + `next build`) all passed cleanly.
 - `pnpm test` (17 suites, 120 tests) passed against isolated `field_service_dispatch_test` with least-privilege `dispatch_test`.
 - `pnpm --filter web test:e2e` (4 Playwright Chromium browser specs) passed against live `next start` + `apps/api/dist/main.js` + `field_service_dispatch_test`.
 - Live `dist/main.js` smoke check verified `PORT=3911` overrides `API_PORT=3001`, binds `0.0.0.0:3911`, rejects `PORT=invalid`, and returns `/health` `200` (DB up) / `503` (DB unreachable).
+- **Hosted Provisioning, Migration, Seeding & Live HTTPS Smoke Verification (2026-12-01):**
+  - Provisioned Neon PostgreSQL 17 (`neondb`, AWS `ap-southeast-1` direct endpoint), Render Free Web Service (`https://field-dispatch-service.onrender.com` in `singapore`), and Vercel Hobby deployment (`https://field-dispatch-service.vercel.app`) with `APP_ORIGIN` synced across Vercel and Render.
+  - Verified all `4` Prisma migrations up to date via `prisma migrate status` and succeeded GitHub Actions `Migrate Production Database` (`46648259153`).
+  - Seeded Neon `neondb` via `apps/api/prisma/seed.ts` (`NODE_ENV=production`, `ALLOW_PRODUCTION_SEED=true`, `SEED_TARGET_DATABASE=neondb`): Run 1 on `-pooler` created 6 users before failing on `Transaction API error: Transaction not found`; after switching to the direct endpoint, Run 2 recovered idempotently (`users=6` with `created=0, unchanged=6`, `jobs_created=37`, `assignments_created=31`, `parts_created=21`, `events_created=153`, `dismissals_created=2`).
+  - Executed headless Playwright Chromium live verification against `https://field-dispatch-service.vercel.app` and `https://field-dispatch-service.onrender.com`: verified `/health` (`200`, `438–698ms` initial / `145–160ms` warm), Dispatcher login + `HttpOnly`/`Secure`/`SameSite=Lax`/`Path=/` cookie, KPIs/workload (`Vikram Patel: 0` active)/14-day trend, `/alerts` (4 active incl. re-alerted `v2`, dismissed `v1` suppressed), `/jobs` (35 non-archived vs 37 total, search/filter/sort), `409 SCHEDULING_CONFLICT` probe, parts/notes/6-event timeline & `job-37` reassignment events, CSV export (`no-store`, formula-hyphen neutralization), Technician RBAC isolation (`403`/`404`, Priya 7 jobs, Vikram 1 completed / 0 active), CSRF `403`, direct API `401` with no `Access-Control-Allow-Origin`/`x-powered-by`, `17` JS bundle URL hygiene checks, login rate limit (`429` + `Retry-After`), and zero console/page/5xx errors.
 
-### Remaining Limitations (Cloud Access Blocker)
-- On this workstation, `vercel` CLI had no authenticated credentials, `gh`/`render`/`neonctl`/`supabase` CLIs were unavailable, and Chrome remote debugging (`DevToolsActivePort`) was inactive, preventing automated cloud database provisioning, Render/Vercel deployment, hosted seeding, and live HTTPS cloud smoke verification during this session. Exact manual completion steps are documented in [`docs/deployment.md`](deployment.md) and [`SUBMISSION.md`](../SUBMISSION.md).
+### Remaining Security Caveat
+- Neon PostgreSQL password rotation was skipped after initial connection setup during provisioning; rotate the Neon password and update Render `DATABASE_URL` plus GitHub Environment `production` secret post-review.

@@ -75,7 +75,7 @@ flowchart LR
   - Global `JwtAuthGuard` (all routes authenticated unless marked `@Public()`) and `RolesGuard` (`@Roles(...)`), plus shared [`job-access.helper.ts`](../apps/api/src/jobs/job-access.helper.ts) enforcing active-assignment `404` concealment for technicians.
 - **Implemented (Session 6):**
   - Added [`render.yaml`](../render.yaml) (Render Free web service in `singapore`), [`.github/workflows/migrate-production.yml`](../.github/workflows/migrate-production.yml) (`workflow_dispatch` manual migration runner with target verification and trigger/index checks), and [`docs/deployment.md`](deployment.md).
-  - Cloud provisioning and hosted smoke testing remain documented for execution on authenticated provider accounts.
+  - Deployed to Render (`https://field-dispatch-service.onrender.com`), Vercel (`https://field-dispatch-service.vercel.app`), and Neon PostgreSQL `neondb` (AWS `ap-southeast-1`, direct non-`-pooler` endpoint), migrated, seeded, and verified end-to-end.
 
 ### Database (`PostgreSQL`)
 - **Implemented (Sessions 1–4):**
@@ -87,11 +87,11 @@ flowchart LR
 
 ## 3. Communication & Runtime Environments
 
-| Piece | Local Development | Production Target | Communication |
+| Piece | Local Development | Hosted Deployment | Communication |
 |---|---|---|---|
-| `apps/web` | `http://localhost:3000` (`pnpm dev:web`) | Vercel | Browser UI + same-origin BFF `/api/*` routes |
-| `apps/api` | `http://localhost:3001` (`pnpm dev:api`) | Render Web Service (`singapore`, `0.0.0.0:$PORT`) | Server-to-server REST/JSON; browser CORS disabled (no `Access-Control-Allow-Origin`) |
-| PostgreSQL | Docker Compose `postgres:17-alpine` (`5433` locally) | Managed PostgreSQL (Neon or Supabase, TLS) | Session-compatible TCP/TLS via `DATABASE_URL` from `apps/api` only |
+| `apps/web` | `http://localhost:3000` (`pnpm dev:web`) | Vercel (`https://field-dispatch-service.vercel.app`) | Browser UI + same-origin BFF `/api/*` routes |
+| `apps/api` | `http://localhost:3001` (`pnpm dev:api`) | Render Web Service (`singapore`, `https://field-dispatch-service.onrender.com`, `0.0.0.0:$PORT`) | Server-to-server REST/JSON; browser CORS disabled (no `Access-Control-Allow-Origin`) |
+| PostgreSQL | Docker Compose `postgres:17-alpine` (`5433` locally) | Neon Managed PostgreSQL 17 (`ap-southeast-1`, `neondb`, direct TLS endpoint) | Session-compatible TCP/TLS via `DATABASE_URL` from `apps/api` only |
 
 ---
 

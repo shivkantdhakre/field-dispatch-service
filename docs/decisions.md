@@ -373,7 +373,7 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Keep `apps/api/prisma/schema.prisma` configured with a single session-compatible `url = env("DATABASE_URL")` targeting Neon's direct endpoint (`sslmode=require`) or Supabase's Session Pooler (port `5432`) rather than introducing transaction-mode PgBouncer (`?pgbouncer=true`) + `directUrl` or upgrading to Prisma 7 driver adapters.
 - **Rejected:** Routing NestJS runtime queries through a transaction-mode pooler (port `6543`) or adding a mandatory `DIRECT_URL` requirement across local dev and CI.
 - **Why:** `apps/api` runs as a persistent Node.js server (not ephemeral edge lambdas) and depends on PostgreSQL interactive transactions and `SELECT ... FOR UPDATE` row locks (`SchedulingService`, `JobEventService`), which work reliably over a single session-compatible TLS connection alongside `prisma migrate deploy` without changing `schema.prisma` or local/CI workflows.
-- **Trade-off:** Session-mode connections hold one backend PostgreSQL slot per pooled client connection, so free-tier connection limits require keeping API replica counts modest.
+- **Trade-off & Cloud Observation:** Session-mode connections hold one backend PostgreSQL slot per pooled client connection, so free-tier connection limits require keeping API replica counts modest. Empirically during Session 6 Neon seeding, an initial seed execution against Neon's `-pooler` hostname triggered `Transaction API error: Transaction not found` during an interactive transaction; switching to the Neon direct endpoint resolved migration and interactive transaction execution cleanly, and re-running `seed.ts` recovered idempotently without duplicating the `6` already-created user rows.
 
 ---
 
