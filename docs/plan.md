@@ -356,3 +356,34 @@
 
 ### Remaining Limitations
 - Cloud deployment environments (Vercel, Render, managed PostgreSQL) and Session 6 seed/production verification remain deferred to Session 6.
+
+---
+
+## 13. Session 6: Final Demo Data, Deployment Readiness, Verification & Submission
+
+### Estimated vs. Actual Time
+- **Session 6 estimated time:** ~2.5 hours
+- **Session 6 actual time spent:** _To be filled in by author_
+
+### Scope & Work Completed
+- **Phase 0 Audit & Hosting Port Resolution (`apps/api/src/common/config/env.config.ts`, `apps/api/src/main.ts`):**
+  - Audited build/start commands, Node 22 / pnpm 10.6.5 compatibility, Prisma 6.19.3 migration history, BFF/API env validation, and `/health` (`SELECT 1` -> `200`/`503`).
+  - Added `parseTcpPort()` and `resolveApiPort()` in `env.config.ts` preferring valid `PORT` over `API_PORT` (`3001` fallback) while failing closed on invalid port strings, and updated `main.ts` to bind `0.0.0.0` on the resolved `PORT`.
+  - Added unit tests in `env.config.spec.ts` and `health.controller.spec.ts` (`200` connected vs `503` disconnected) plus live `dist/main.js` smoke checks (`PORT=3911`, `PORT=invalid`, unreachable DB `503`).
+- **Phase 1 Demo Seed & Safeguards (`apps/api/prisma/seed.ts`, `apps/api/prisma/demo-dataset.ts`, `timezone.util.ts`):**
+  - Added `localDateTimeToUtc()` to `timezone.util.ts` (zero hardcoded UTC offsets) and `SEED_TARGET_DATABASE` + live `SELECT current_database()` target verification + `_test`/loopback production rejection in `seed.ts`.
+  - Built deterministic 37-job operational demo dataset across 1 dispatcher + 5+ technicians (`SEED_ADDITIONAL_TECHNICIANS`), covering 14-day completions with zero-value buckets, today's queue (`COMPLETED`, `ON_SITE`, `EN_ROUTE`, multi-tech `ASSIGNED`, bulk-eligible `UNASSIGNED`, realistic leading-hyphen CSV formula check), tomorrow/`Day+2` schedules including adjacent back-to-back windows and bulk-conflict probes, 4 visible running-late alerts + 1 suppressed v1 dismissal + 1 re-alerted v2 job, 2 archived jobs, reassignment/edit/note history, parts (`DECIMAL(10,2)`), and `Vikram Patel` with 0 active workload.
+  - Added unit tests (`prisma/seed.spec.ts`, `timezone.util.spec.ts`) and PostgreSQL integration tests (`test/seed-safety.e2e-spec.ts`) covering safeguards, API endpoints, idempotency, user-record preservation, inactive-account protection, and mid-seed crash recovery, plus verified `ts-node prisma/seed.ts` twice against isolated `_test` PostgreSQL (`6` users, `37` jobs, `31` assignments, `21` parts, `153` events, `2` dismissals).
+- **Phase 5 Deployment Automation & Runbook (`render.yaml`, `.github/workflows/migrate-production.yml`, `docs/deployment.md`, `.env.example`):**
+  - Added Render Blueprint (`render.yaml`), manual `main`-only production Prisma migration workflow (`.github/workflows/migrate-production.yml`), and operational runbook (`docs/deployment.md`).
+- **Documentation & Submission (`docs/architecture.md`, `docs/decisions.md`, `docs/plan.md`, `docs/ai-prompts.md`, `SUBMISSION.md`):**
+  - Updated all architecture/decision/plan/AI-prompt records and prepared `SUBMISSION.md` honestly distinguishing local/CI verification from pending manual cloud provisioning.
+
+### Actual Verification Performed (Local & CI)
+- `pnpm install --frozen-lockfile`, `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, and `pnpm build` (`nest build` + `next build`) all passed cleanly.
+- `pnpm test` (17 suites, 120 tests) passed against isolated `field_service_dispatch_test` with least-privilege `dispatch_test`.
+- `pnpm --filter web test:e2e` (4 Playwright Chromium browser specs) passed against live `next start` + `apps/api/dist/main.js` + `field_service_dispatch_test`.
+- Live `dist/main.js` smoke check verified `PORT=3911` overrides `API_PORT=3001`, binds `0.0.0.0:3911`, rejects `PORT=invalid`, and returns `/health` `200` (DB up) / `503` (DB unreachable).
+
+### Remaining Limitations (Cloud Access Blocker)
+- On this workstation, `vercel` CLI had no authenticated credentials, `gh`/`render`/`neonctl`/`supabase` CLIs were unavailable, and Chrome remote debugging (`DevToolsActivePort`) was inactive, preventing automated cloud database provisioning, Render/Vercel deployment, hosted seeding, and live HTTPS cloud smoke verification during this session. Exact manual completion steps are documented in [`docs/deployment.md`](deployment.md) and [`SUBMISSION.md`](../SUBMISSION.md).

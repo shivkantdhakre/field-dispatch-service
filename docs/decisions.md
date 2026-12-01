@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, 3.1, 3.2, 4, 4.1, and 5. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, 3.1, 3.2, 4, 4.1, 5, and 6. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
 
 ---
 
@@ -356,3 +356,57 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Keep `scheduledEndAt` derived dynamically (`scheduled_start_at + estimated_duration_minutes * INTERVAL '1 minute'`), evaluate lateness in PostgreSQL via `clock_timestamp() >= scheduledEndAt` for non-archived, non-completed jobs joined against `late_alert_dismissals` on `(job_id, schedule_version)`, order most-overdue first (`scheduledEndAt ASC, scheduledStartAt ASC, id ASC`), and implement `POST /late-alerts/:jobId/dismiss` using `SchedulingService.lockJobRowsForUpdate()`, exact `scheduleVersion` verification (`409 STALE_SCHEDULE_VERSION` on mismatch), and `INSERT ... ON CONFLICT ("job_id", "schedule_version") DO NOTHING` with `clock_timestamp()`.
 - **Rejected:** Adding a materialized `scheduled_end_at` column or boolean `alert_dismissed` flag, comparing against API server `Date.now()`, or aborting interactive transactions with unhandled `P2002` errors on concurrent dismissals.
 - **Why:** Reuses the existing `LateAlertDismissal` `(job_id, schedule_version)` constraint so schedule bumps automatically resurface alerts while concurrent/repeated dismissals execute idempotently without modifying or deleting historical dismissal records.
+
+---
+
+## Decision 44 — Hosted Split: Vercel (`apps/web`), Render (`apps/api`), and Neon/Supabase PostgreSQL (Session 6)
+
+- **Chose:** Separate hosted layers matching the repository architecture: Vercel (Hobby) for Next.js App Router + same-origin BFF (`apps/web`), Render (Free Web Service in `singapore`) for the stateful NestJS REST API (`apps/api`), and Neon (PostgreSQL 17) or Supabase for managed TLS PostgreSQL.
+- **Rejected:** Rewriting the NestJS API into Next.js serverless route handlers, enabling permissive cross-origin CORS on Render to skip the BFF, or paying for an always-on VPS.
+- **Why:** Preserves the exact tested BFF `HttpOnly` cookie boundary, keeps persistent Prisma pooling inside NestJS, and runs completely within zero-cost free tiers in regions near `Asia/Kolkata`.
+- **Trade-off:** Render's Free tier spins down after 15 minutes of inactivity (~50s cold-start latency) and shares 750 monthly compute hours, making this suitable strictly as a demonstration deployment rather than production customer traffic.
+
+---
+
+## Decision 45 — Session-Compatible Single `DATABASE_URL` Strategy for Prisma 6.19.3 (Session 6)
+
+- **Chose:** Keep `apps/api/prisma/schema.prisma` configured with a single session-compatible `url = env("DATABASE_URL")` targeting Neon's direct endpoint (`sslmode=require`) or Supabase's Session Pooler (port `5432`) rather than introducing transaction-mode PgBouncer (`?pgbouncer=true`) + `directUrl` or upgrading to Prisma 7 driver adapters.
+- **Rejected:** Routing NestJS runtime queries through a transaction-mode pooler (port `6543`) or adding a mandatory `DIRECT_URL` requirement across local dev and CI.
+- **Why:** `apps/api` runs as a persistent Node.js server (not ephemeral edge lambdas) and depends on PostgreSQL interactive transactions and `SELECT ... FOR UPDATE` row locks (`SchedulingService`, `JobEventService`), which work reliably over a single session-compatible TLS connection alongside `prisma migrate deploy` without changing `schema.prisma` or local/CI workflows.
+- **Trade-off:** Session-mode connections hold one backend PostgreSQL slot per pooled client connection, so free-tier connection limits require keeping API replica counts modest.
+
+---
+
+## Decision 46 — Dynamic Hosting `PORT` Resolution (`PORT` -> `API_PORT` -> `3001`) and `0.0.0.0` Binding (Session 6)
+
+- **Chose:** Add `parseTcpPort()` and `resolveApiPort()` in [`env.config.ts`](../apps/api/src/common/config/env.config.ts) to prefer valid hosting-injected `PORT` over `API_PORT` (defaulting locally to `3001`), fail closed when either configured port is invalid (`1..65535` integer), and explicitly call `app.listen(port, '0.0.0.0')` in [`main.ts`](../apps/api/src/main.ts).
+- **Rejected:** Hardcoding Render's default port (`10000`), keeping `API_PORT` only (which ignores Render's dynamic `PORT`), or silently falling back to `API_PORT` when `PORT` is malformed.
+- **Why:** Ensures Render's dynamic port assignment and health probes connect over `0.0.0.0:$PORT` while preserving `API_PORT` compatibility for local development, CI, and Playwright E2E harnesses (`3101`).
+- **Trade-off:** Local shells that happen to have an unrelated `PORT` env variable exported will override `API_PORT` unless unset.
+
+---
+
+## Decision 47 — Deterministic, Transaction-Safe, Production-Guarded Demo Dataset Seeding (Session 6)
+
+- **Chose:** Extend [`apps/api/prisma/seed.ts`](../apps/api/prisma/seed.ts) with [`demo-dataset.ts`](../apps/api/prisma/demo-dataset.ts) generating 37 realistic fictional jobs across 1 dispatcher + 5+ technicians using deterministic SHA-256 RFC 4122 UUIDs (`seedUuid`), `APP_TIMEZONE` date math (`localDateTimeToUtc` in [`timezone.util.ts`](../apps/api/src/common/utils/timezone.util.ts)), per-job interactive transactions that increment `jobs.last_event_sequence` atomically and validate metadata via `sanitizeEventMetadata`, in-memory + DB non-overlap validation, and production confirmation requiring `NODE_ENV=production`, `ALLOW_PRODUCTION_SEED=true`, exact `SEED_TARGET_DATABASE` match against both `DATABASE_URL` and live `SELECT current_database()`, plus `_test`/loopback rejection.
+- **Rejected:** Loading raw SQL database dumps, auto-seeding during API startup or builds, using `TRUNCATE`/`DELETE FROM`, or keying idempotency on mutable customer names or calendar dates.
+- **Why:** Guarantees repeat runs and post-crash retries never duplicate records, overwrite existing user data, reactivate inactive accounts, violate scheduling/event-sequence invariants, or accidentally target a dev/test/wrong database.
+- **Trade-off:** Seeding requires explicit environment configuration (`SEED_TARGET_DATABASE`, `SEED_ADDITIONAL_TECHNICIANS`, etc.) rather than running zero-config with hardcoded passwords.
+
+---
+
+## Decision 48 — Externalized Public Demo Credentials via Environment Variables (Session 6)
+
+- **Chose:** Supply dispatcher (`SEED_DISPATCHER_*`) and technician (`SEED_TECHNICIAN_*`, `SEED_ADDITIONAL_TECHNICIANS`) credentials strictly through runtime environment variables with production placeholder rejection, never printing plaintext passwords or Argon2id hashes to logs, and recording generated public demo login credentials only in `SUBMISSION.md` once the cloud database is seeded.
+- **Rejected:** Hardcoding demo passwords in `seed.ts` or `.env.example`, or reusing infrastructure secrets as demo passwords.
+- **Why:** Keeps repository source code free of credentials while supporting the assignment's explicit public demo login requirement.
+- **Trade-off:** Operators must supply `SEED_ADDITIONAL_TECHNICIANS` JSON when executing `pnpm prisma:seed`.
+
+---
+
+## Decision 49 — Decoupled Production Migrations (`.github/workflows/migrate-production.yml`) & `render.yaml` Blueprint (Session 6)
+
+- **Chose:** Define the Render API service declaratively via [`render.yaml`](../render.yaml) (repo root, `plan: free`, `region: singapore`, `/health` check, `sync: false` for external secrets) and handle production schema migrations through an explicit `workflow_dispatch`-only GitHub Actions workflow ([`.github/workflows/migrate-production.yml`](../.github/workflows/migrate-production.yml)) scoped to `main` and `environment: production` with target DB confirmation and post-deploy verification of `trg_job_events_append_only` and `uq_job_events_job_sequence`.
+- **Rejected:** Running `prisma migrate deploy` inside `startCommand` or `buildCommand`, or triggering migrations automatically on pull requests/pushes.
+- **Why:** Render Free web services lack pre-deploy hooks; isolating `prisma migrate deploy` to a gated manual workflow (or trusted CLI) prevents startup race conditions, accidental schema changes from untrusted branches, and silent migration skips.
+- **Trade-off:** Schema changes require triggering the migration workflow (or CLI) manually before deploying dependent code.

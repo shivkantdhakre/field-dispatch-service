@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status key:** Throughout this document, **Implemented (Sessions 1–5)** describes components built and verified in code, while **Planned (Session 6)** describes final dataset seeding and cloud deployment verification.
+> **Status key:** Throughout this document, **Implemented (Sessions 1–6)** describes components built and verified in repository code and local/CI verification, while **Cloud Provisioning Target (Session 6)** describes the hosted Neon/Supabase, Render, and Vercel deployment topology configured in [`render.yaml`](../render.yaml), [`.github/workflows/migrate-production.yml`](../.github/workflows/migrate-production.yml), and [`docs/deployment.md`](deployment.md).
 
 ---
 
@@ -62,8 +62,9 @@ flowchart LR
     - `GET /api/reports/daily-dispatch.csv` (streams raw UTF-8 CSV bytes with `Content-Disposition` and `Cache-Control: no-store`)
     - `GET /api/late-alerts`, `POST /api/late-alerts/[jobId]/dismiss`
   - UI screens: `/`, `/login`, `(app)/dashboard` (`DispatcherDashboardClient` KPI cards, status breakdown, technician workload, 14-day completion chart, CSV export, and late-alert summary for dispatchers; private `TechnicianDashboardClient` for technicians), `/jobs` & `/bulk-dispatch` (`JobsListClient` with debounced search, status/priority/technician/date-range filters, sorting, pagination, multi-page selection up to 50 eligible jobs, confirmation dialog, per-job outcomes, `AssignmentModal`, and `DailyCsvExportControl`), `/alerts` (`LateAlertsClient` with overdue indicators and versioned dismissal), `/my-jobs` (technician-scoped active non-archived assigned jobs), `/technicians` (dispatcher-only active technician directory), `/jobs/new`, `/jobs/[id]` (`JobDetailClient` with `JobLifecyclePanel`, `JobPartsPanel`, `JobNotesPanel`, `JobTimelinePanel`, and `AssignmentModal`), `/jobs/[id]/edit`, and role-aware `AppShell` navigation with live dispatcher late-alert count badge (`mount`, route change, window `focus` / `visibilitychange`, and post-mutation custom events).
-- **Planned (Session 6):**
-  - Full demo dataset seeding and cloud deployment verification (Vercel, Render, managed PostgreSQL).
+- **Implemented (Session 6):**
+  - Expanded [`apps/api/prisma/seed.ts`](../apps/api/prisma/seed.ts) + [`demo-dataset.ts`](../apps/api/prisma/demo-dataset.ts) with deterministic UUIDv5 IDs (`seedUuid`), `APP_TIMEZONE` relative scheduling via [`timezone.util.ts`](../apps/api/src/common/utils/timezone.util.ts), 1 dispatcher + 5+ technicians (`SEED_ADDITIONAL_TECHNICIANS`), 37 fictional jobs covering all lifecycle states, 14-day completion history with zero-value buckets, active/dismissed/re-alerted late alerts, parts, notes, atomic per-job event sequence writes, non-overlapping schedule validation, idempotency, and production target-DB safeguards (`ALLOW_PRODUCTION_SEED=true` + `SEED_TARGET_DATABASE` + live `current_database()` confirmation).
+  - Updated [`main.ts`](../apps/api/src/main.ts) and [`env.config.ts`](../apps/api/src/common/config/env.config.ts) (`resolveApiPort`, `parseTcpPort`) to prefer hosting-provided `PORT` over `API_PORT` (default `3001`) and explicitly bind `0.0.0.0`.
 
 ### Backend (`apps/api`)
 - **Implemented (Sessions 1–5):**
@@ -72,8 +73,9 @@ flowchart LR
   - Global `ConfigModule` ([`env.config.ts`](../apps/api/src/common/config/env.config.ts)) failing closed in `production` (requiring `DATABASE_URL`, `APP_ORIGIN`, `APP_TIMEZONE`, `JWT_ACCESS_TTL`, `JWT_ACCESS_SECRET`, `BFF_CLIENT_IP_SECRET`, and `LOGIN_RATE_LIMIT_HMAC_SECRET` with distinct >= 32-char secrets and explicit proxy-trust validation), paired with [`timezone.util.ts`](../apps/api/src/common/utils/timezone.util.ts) for strict calendar-date validation and DST-safe `APP_TIMEZONE` midnight-to-UTC conversions.
   - `PrismaModule`, `HealthModule` (`@Public()` `GET /health`), `UsersModule` (`GET /technicians`), `AuthModule` (`POST /auth/login` protected by PostgreSQL-backed `LoginRateLimitGuard`, `GET /auth/me`, `POST /auth/logout`), `EventsModule` (`POST /jobs/:jobId/notes`, `GET /jobs/:jobId/events`, `JobEventService`), `SchedulingModule` (shared 10-step `FOR UPDATE` locking & half-open overlap engine), `JobsModule` (`POST /jobs`, server-searched/filtered/sorted `GET /jobs`, `GET /jobs/my`, `GET /jobs/:id`, `PATCH /jobs/:id`, `PATCH /jobs/:id/status`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore`), `AssignmentsModule` (`POST /jobs/:jobId/assignments`, `PATCH /jobs/:jobId/assignments/:assignmentId`, `DELETE /jobs/:jobId/assignments/:assignmentId`, and `BulkAssignmentsController` `POST /jobs/bulk-assign`), `PartsModule` (`POST /jobs/:jobId/parts`, `GET /jobs/:jobId/parts`), `LateAlertsModule` (`GET /late-alerts`, `POST /late-alerts/:jobId/dismiss`, plus shared `countActiveLateAlerts`), `DashboardModule` (`GET /dashboard/summary`), and `ReportsModule` (`GET /reports/daily-dispatch.csv` + [`csv.util.ts`](../apps/api/src/reports/csv.util.ts)).
   - Global `JwtAuthGuard` (all routes authenticated unless marked `@Public()`) and `RolesGuard` (`@Roles(...)`), plus shared [`job-access.helper.ts`](../apps/api/src/jobs/job-access.helper.ts) enforcing active-assignment `404` concealment for technicians.
-- **Planned (Session 6):**
-  - Production dataset seeding and cloud verification.
+- **Implemented (Session 6):**
+  - Added [`render.yaml`](../render.yaml) (Render Free web service in `singapore`), [`.github/workflows/migrate-production.yml`](../.github/workflows/migrate-production.yml) (`workflow_dispatch` manual migration runner with target verification and trigger/index checks), and [`docs/deployment.md`](deployment.md).
+  - Cloud provisioning and hosted smoke testing remain documented for execution on authenticated provider accounts.
 
 ### Database (`PostgreSQL`)
 - **Implemented (Sessions 1–4):**
@@ -88,8 +90,8 @@ flowchart LR
 | Piece | Local Development | Production Target | Communication |
 |---|---|---|---|
 | `apps/web` | `http://localhost:3000` (`pnpm dev:web`) | Vercel | Browser UI + same-origin BFF `/api/*` routes |
-| `apps/api` | `http://localhost:3001` (`pnpm dev:api`) | Render Web Service | Server-to-server REST/JSON; browser CORS disabled (no `Access-Control-Allow-Origin`) |
-| PostgreSQL | Docker Compose `postgres:17-alpine` (`5433` locally) | Managed PostgreSQL (Supabase / Render) | TCP/TLS via `DATABASE_URL` from `apps/api` only |
+| `apps/api` | `http://localhost:3001` (`pnpm dev:api`) | Render Web Service (`singapore`, `0.0.0.0:$PORT`) | Server-to-server REST/JSON; browser CORS disabled (no `Access-Control-Allow-Origin`) |
+| PostgreSQL | Docker Compose `postgres:17-alpine` (`5433` locally) | Managed PostgreSQL (Neon or Supabase, TLS) | Session-compatible TCP/TLS via `DATABASE_URL` from `apps/api` only |
 
 ---
 
@@ -226,4 +228,26 @@ UNASSIGNED ──▶ ASSIGNED ──▶ EN_ROUTE ──▶ ON_SITE ──▶ COM
 
 - Microservices, Redis, BullMQ, Kafka, Kubernetes.
 - Public user registration.
-- Session 6 scope: full production/demo dataset strategy, Vercel/Render/managed PostgreSQL deployment, cloud smoke tests, and production monitoring/runbooks.
+- Automatic migration or automatic seeding on production API startup.
+
+---
+
+## 11. Deployment Topology, Runtime Configuration & Free-Tier Operations (Session 6)
+
+- **Hosting Topology & Regions:**
+  - **Frontend + Same-Origin BFF (`apps/web`):** Vercel (Root Directory `apps/web`, Node.js 22). Server-side Route Handlers forward authenticated requests over HTTPS to `BACKEND_API_URL` (`cache: 'no-store'`) and set `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/` cookies.
+  - **Backend API (`apps/api`):** Render Free Web Service (`singapore` region, close to `Asia/Kolkata` users; repository root as service root directory so `pnpm-workspace.yaml` and `pnpm-lock.yaml` resolve cleanly). `main.ts` binds `0.0.0.0` on `PORT` (falling back to `API_PORT` / `3001` locally).
+  - **Managed PostgreSQL:** Neon (PostgreSQL 17, direct session-compatible TLS endpoint) or Supabase (Session Pooler port `5432`), provisioned in the closest available region (`ap-south-1` / `ap-southeast-1`) with `sslmode=require`.
+- **Database Connection Strategy:** Using a session-compatible `DATABASE_URL` preserves `SELECT ... FOR UPDATE` row locks, interactive `prisma.$transaction` calls, and `prisma migrate deploy` on Prisma 6.19.3 without requiring transaction-pooler workarounds or extra `directUrl` configuration.
+- **Build, Start & Health Check:**
+  - Render Build: `corepack enable && corepack prepare pnpm@10.6.5 --activate && pnpm install --frozen-lockfile && pnpm prisma:generate && pnpm --filter api build`
+  - Render Start: `pnpm --filter api start:prod`
+  - Health Check: `GET /health` (`SELECT 1` -> `200 OK` connected / `503 Service Unavailable` disconnected)
+- **Migrations & Demo Seeding Separation:**
+  - Committed migrations apply explicitly via `.github/workflows/migrate-production.yml` (`workflow_dispatch` on `main`, `environment: production`) or a trusted local CLI running `prisma migrate deploy`.
+  - Demo seeding executes explicitly via `apps/api/prisma/seed.ts` requiring `NODE_ENV=production`, `ALLOW_PRODUCTION_SEED=true`, and exact `SEED_TARGET_DATABASE` match against live `current_database()`.
+- **Free-Tier Operational Considerations:**
+  - Render Free instances sleep after 15 minutes of inactivity (~50s cold-start latency on first wakeup) and share a 750-hour monthly compute cap.
+  - Neon free computes auto-suspend after brief inactivity; Supabase free projects pause after 7 days of inactivity.
+  - Preview deployments on Vercel must remain isolated from production `APP_ORIGIN` and API secrets.
+  - See [`docs/deployment.md`](deployment.md) for the complete operational runbook.
