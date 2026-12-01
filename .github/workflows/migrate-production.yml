@@ -1,0 +1,142 @@
+name: Migrate Production Database
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_database_name:
+        description: Exact target PostgreSQL database name to migrate (safety confirmation)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-production-db
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Validate & Apply Committed Prisma Migrations
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm prisma:generate
+
+      - name: Verify target database identity (without exposing credentials)
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          EXPECTED_DB: ${{ inputs.expected_database_name }}
+        run: |
+          node -e '
+            const rawUrl = (process.env.DATABASE_URL || "").trim();
+            const expectedDb = (process.env.EXPECTED_DB || "").trim();
+            if (!rawUrl) {
+              throw new Error("Missing GitHub Environment secret PRODUCTION_DATABASE_URL");
+            }
+            if (!expectedDb) {
+              throw new Error("expected_database_name input is required");
+            }
+            const parsed = new URL(rawUrl);
+            if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") {
+              throw new Error("PRODUCTION_DATABASE_URL must use postgresql:// or postgres://");
+            }
+            const host = parsed.hostname.toLowerCase();
+            const dbName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+            if (!dbName || dbName.includes("/")) {
+              throw new Error("PRODUCTION_DATABASE_URL must specify a valid database name");
+            }
+            if (dbName.toLowerCase().endsWith("_test")) {
+              throw new Error(`Refusing to migrate _test database "${dbName}"`);
+            }
+            if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+              throw new Error(`Refusing to migrate loopback host "${host}"`);
+            }
+            if (dbName !== expectedDb) {
+              throw new Error(`Database mismatch: URL targets "${dbName}", expected "${expectedDb}"`);
+            }
+            console.log(`Target URL verified: host=${host} database=${dbName}`);
+          '
+
+          pnpm --filter api exec node -e '
+            const { PrismaClient } = require("@prisma/client");
+            (async () => {
+              const prisma = new PrismaClient();
+              try {
+                const rows = await prisma.$queryRawUnsafe("SELECT current_database() AS db, version() AS ver");
+                const liveDb = rows[0]?.db;
+                if (liveDb !== process.env.EXPECTED_DB.trim()) {
+                  throw new Error(`Live current_database() "${liveDb}" does not match expected "${process.env.EXPECTED_DB}"`);
+                }
+                console.log(`Live PostgreSQL confirmed: database=${liveDb}`);
+              } finally {
+                await prisma.$disconnect();
+              }
+            })().catch((err) => { console.error(err.message); process.exit(1); });
+          '
+
+      - name: Validate Prisma schema and check initial migration status
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          pnpm --filter api exec prisma validate
+          pnpm --filter api exec prisma migrate status || true
+
+      - name: Apply committed Prisma migrations (prisma migrate deploy)
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          pnpm --filter api exec prisma migrate deploy
+          pnpm --filter api exec prisma migrate status
+
+      - name: Verify critical constraints, unique indexes, and append-only trigger
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          pnpm --filter api exec node -e '
+            const { PrismaClient } = require("@prisma/client");
+            (async () => {
+              const prisma = new PrismaClient();
+              try {
+                const triggers = await prisma.$queryRawUnsafe(
+                  `SELECT tgname, tgenabled::text AS tgenabled FROM pg_trigger WHERE tgname = '\''trg_job_events_append_only'\''`
+                );
+                if (!triggers[0] || triggers[0].tgenabled !== "O") {
+                  throw new Error(`Expected enabled trg_job_events_append_only trigger, got: ${JSON.stringify(triggers)}`);
+                }
+                const indexes = await prisma.$queryRawUnsafe(
+                  `SELECT indexname FROM pg_indexes WHERE schemaname = '\''public'\'' AND indexname = '\''uq_job_events_job_sequence'\''`
+                );
+                if (!indexes[0]) {
+                  throw new Error("Missing unique index uq_job_events_job_sequence");
+                }
+                console.log("Verified trigger trg_job_events_append_only=O and index uq_job_events_job_sequence");
+              } finally {
+                await prisma.$disconnect();
+              }
+            })().catch((err) => { console.error(err.message); process.exit(1); });
+          '
