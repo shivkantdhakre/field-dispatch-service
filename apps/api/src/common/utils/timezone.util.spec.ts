@@ -5,6 +5,7 @@ import {
   formatDateTimeInTimezoneForCsv,
   getLocalDateRangeUtc,
   isValidCalendarDate,
+  localDateTimeToUtc,
   localMidnightToUtc,
   parseCalendarDateParts,
 } from './timezone.util';
@@ -73,5 +74,17 @@ describe('Business Timezone Calendar Utilities', () => {
 
     expect(addCalendarDays('2026-12-31', 1)).toBe('2027-01-01');
     expect(addCalendarDays('2026-12-01', -13)).toBe('2026-11-18');
+  });
+
+  it('converts local wall-clock times accurately across Asia/Kolkata and DST zones', () => {
+    expect(
+      localDateTimeToUtc('2026-12-01', 'Asia/Kolkata', 9, 30).toISOString(),
+    ).toBe('2026-12-01T04:00:00.000Z');
+    expect(
+      localDateTimeToUtc('2026-03-08', 'America/New_York', 10, 15).toISOString(),
+    ).toBe('2026-03-08T14:15:00.000Z');
+    expect(() =>
+      localDateTimeToUtc('2026-12-01', 'Asia/Kolkata', 24, 0),
+    ).toThrow(BadRequestException);
   });
 });

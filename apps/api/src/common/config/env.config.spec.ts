@@ -1,5 +1,7 @@
 import {
   parseDurationToSeconds,
+  parseTcpPort,
+  resolveApiPort,
   validateEnv,
   validateOriginUrl,
   validateTrustProxyCidrs,
@@ -201,5 +203,43 @@ describe('env.config', () => {
         TRUST_PROXY_CIDRS: '10.0.0.0/8',
       }),
     ).toThrow(/not both/i);
+  });
+
+  it('prefers valid hosting PORT over API_PORT and rejects invalid port values', () => {
+    expect(resolveApiPort({})).toEqual({ port: 3001, apiPort: 3001 });
+    expect(resolveApiPort({ PORT: '', API_PORT: '3101' })).toEqual({
+      port: 3101,
+      apiPort: 3101,
+    });
+    expect(resolveApiPort({ PORT: '   ', API_PORT: '4000' })).toEqual({
+      port: 4000,
+      apiPort: 4000,
+    });
+    expect(resolveApiPort({ PORT: '8080', API_PORT: '3001' })).toEqual({
+      port: 8080,
+      apiPort: 3001,
+    });
+    expect(resolveApiPort({ PORT: '10000' })).toEqual({
+      port: 10000,
+      apiPort: 10000,
+    });
+
+    const withHostingPort = validateEnv({
+      ...validBaseConfig,
+      PORT: '8080',
+      API_PORT: '3001',
+    });
+    expect(withHostingPort.PORT).toBe(8080);
+    expect(withHostingPort.API_PORT).toBe(3001);
+
+    for (const invalid of ['0', '-1', '65536', '3001.5', '0x10', 'abc', '3001px', '1e3']) {
+      expect(() => parseTcpPort(invalid, 'PORT')).toThrow(/PORT/);
+      expect(() =>
+        validateEnv({ ...validBaseConfig, PORT: invalid }),
+      ).toThrow(/PORT/);
+      expect(() =>
+        validateEnv({ ...validBaseConfig, API_PORT: invalid }),
+      ).toThrow(/API_PORT/);
+    }
   });
 });

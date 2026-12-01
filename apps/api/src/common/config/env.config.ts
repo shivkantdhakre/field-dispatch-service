@@ -1,6 +1,7 @@
 import { isIPv4, isIPv6 } from 'node:net';
 
 export interface AppEnvConfig {
+  PORT: number;
   API_PORT: number;
   DATABASE_URL: string;
   APP_TIMEZONE: string;
@@ -251,6 +252,74 @@ export function validateTrustProxyCidrs(rawCidrs: unknown): string[] {
   return normalized;
 }
 
+export function parseTcpPort(rawPort: unknown, varName: string): number {
+  if (typeof rawPort === 'number') {
+    if (!Number.isInteger(rawPort) || rawPort < 1 || rawPort > 65535) {
+      throw new Error(
+        `${varName} must be a valid TCP port integer between 1 and 65535`,
+      );
+    }
+    return rawPort;
+  }
+
+  if (typeof rawPort !== 'string') {
+    throw new Error(
+      `${varName} must be a valid TCP port integer between 1 and 65535`,
+    );
+  }
+
+  const normalized = rawPort.trim();
+  if (!/^\d+$/.test(normalized)) {
+    throw new Error(
+      `${varName} must be a valid TCP port integer between 1 and 65535`,
+    );
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new Error(
+      `${varName} must be a valid TCP port integer between 1 and 65535`,
+    );
+  }
+
+  return parsed;
+}
+
+function hasConfiguredPort(rawPort: unknown): boolean {
+  if (rawPort === undefined || rawPort === null) {
+    return false;
+  }
+  if (typeof rawPort === 'string') {
+    return rawPort.trim() !== '';
+  }
+  return true;
+}
+
+export function resolveApiPort(config: Record<string, unknown>): {
+  port: number;
+  apiPort: number;
+} {
+  const portConfigured = hasConfiguredPort(config.PORT);
+  const apiPortConfigured = hasConfiguredPort(config.API_PORT);
+
+  const parsedApiPort = apiPortConfigured
+    ? parseTcpPort(config.API_PORT, 'API_PORT')
+    : 3001;
+
+  if (portConfigured) {
+    const parsedHostingPort = parseTcpPort(config.PORT, 'PORT');
+    return {
+      port: parsedHostingPort,
+      apiPort: apiPortConfigured ? parsedApiPort : parsedHostingPort,
+    };
+  }
+
+  return {
+    port: parsedApiPort,
+    apiPort: parsedApiPort,
+  };
+}
+
 export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
   const nodeEnv =
     typeof config.NODE_ENV === 'string' ? config.NODE_ENV : process.env.NODE_ENV;
@@ -258,13 +327,7 @@ export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
   const allowLoopbackHttpInProd =
     String(config.ALLOW_LOOPBACK_HTTP_IN_PRODUCTION ?? '').trim() === 'true';
 
-  const rawPort = config.API_PORT;
-  const parsedPort =
-    rawPort === undefined || rawPort === '' ? 3001 : Number(rawPort);
-
-  if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-    throw new Error('API_PORT must be a valid TCP port between 1 and 65535');
-  }
+  const { port: resolvedPort, apiPort: parsedPort } = resolveApiPort(config);
 
   const databaseUrl = validateDatabaseUrl(config.DATABASE_URL);
 
@@ -374,6 +437,7 @@ export function validateEnv(config: Record<string, unknown>): AppEnvConfig {
   }
 
   return {
+    PORT: resolvedPort,
     API_PORT: parsedPort,
     DATABASE_URL: databaseUrl,
     APP_TIMEZONE: appTimezone,

@@ -10,7 +10,7 @@ async function bootstrap(): Promise<void> {
   const configService = app.get<ConfigService<AppEnvConfig, true>>(ConfigService);
   const logger = new Logger('Bootstrap');
 
-  const port = configService.get('API_PORT', { infer: true });
+  const port = configService.get('PORT', { infer: true });
 
   // Browser access goes exclusively through the same-origin Next.js BFF;
   // do not expose permissive cross-origin CORS headers from NestJS.
@@ -27,8 +27,8 @@ async function bootstrap(): Promise<void> {
 
   app.enableShutdownHooks();
 
-  await app.listen(port);
-  logger.log(`API listening on http://localhost:${port}`);
+  await app.listen(port, '0.0.0.0');
+  logger.log(`API listening on http://0.0.0.0:${port}`);
 }
 
 void bootstrap();
