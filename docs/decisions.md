@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, 3.1, 3.2, and 4. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, 3.1, 3.2, 4, and 4.1. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
 
 ---
 
@@ -292,3 +292,27 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Expose the Session 4 BFF endpoints at `apps/web/src/app/api/jobs/[id]/status`, `parts`, `notes`, and `events` reusing the existing `[id]` dynamic segment directory under `/api/jobs`, with `verifySameOriginRequest` (`403`), `isValidUuid` (`400`), `readJsonObjectBody` (`400`), `HttpOnly` cookie JWT forwarding, and `no-store` responses.
 - **Rejected:** Adding sibling `/api/jobs/[jobId]/*` directories alongside `/api/jobs/[id]/*` (which Next.js 15 rejects at build time due to conflicting dynamic slug names under one parent segment) or creating an open proxy.
 - **Why:** Keeps URL paths identical (`/api/jobs/<uuid>/status|parts|notes|events`) while maintaining Next.js 15 App Router compilation and strict per-route method/origin allowlisting.
+
+---
+
+## Decision 36 — Event-Type-Specific Timeline Metadata Allowlist Sanitization (Session 4.1)
+
+- **Chose:** Sanitize `JobEvent.metadata` at read/response serialization time in `JobEventService` via [`sanitizeEventMetadata`](../apps/api/src/events/event-metadata.sanitizer.ts), enforcing strict per-`JobEventType` field allowlists, strict primitive checks, and nested object validation (including `JOB_UPDATED.changes` before/after field pairs), stripping unknown top-level and nested properties rather than returning raw JSONB objects.
+- **Rejected:** Returning unvalidated `metadata` objects from Prisma JSONB columns directly to API clients or breaking internal transaction test payloads at write boundaries.
+- **Why:** Guarantees API consumers (`GET /jobs/:jobId/events`, `POST /jobs/:jobId/notes`) never receive leaked secrets, unexpected properties, or malformed nested structures even if historical or externally injected database rows contain extra keys, without altering existing append-only rows.
+
+---
+
+## Decision 37 — Newest-First Parts Pagination & Incremental "Load older" Controls (Session 4.1)
+
+- **Chose:** Order `GET /jobs/:jobId/parts` by `createdAt DESC, id DESC` (consistent with `GET /jobs/:jobId/events` newest-first page 1 semantics), keep bounded pagination (`pageSize = 25` in UI, `max 100` in API), implement incremental `Load older parts` / `Load older notes` fetching with duplicate-free ID merging, chronological UI display ordering (`createdAt ASC, id ASC` for parts; `eventSequence ASC` for notes), inline retry recovery, and reset-to-page-1 refresh on new submissions without page reloads.
+- **Rejected:** Loading a single hard-capped `pageSize=100` batch (which silently omitted items beyond 100) or sorting `GET /jobs/:jobId/parts` ascending (which would push newly recorded parts off Page 1 once `total > pageSize`).
+- **Why:** Ensures jobs with `>100` parts or notes can be browsed completely without missing or duplicated records while newly added entries appear immediately on Page 1.
+
+---
+
+## Decision 38 — Ephemeral PostgreSQL 17 GitHub Actions CI Pipeline (Session 4.1)
+
+- **Chose:** Run automated verification in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and pull requests using Node.js 22, pnpm `10.6.5`, an ephemeral `postgres:17-alpine` service container, dynamically generated random non-production test secrets in a runner-local `.env`, least-privilege `_test` provisioning (`provision-local-test-db.ts`), Prisma validate/generate/migrate deploy/status, typecheck, lint, production build, full backend Jest suite, and Playwright Chromium E2E tests.
+- **Rejected:** Connecting CI to external databases, storing static credentials in workflow YAML, skipping Playwright browser E2E, or bypassing least-privilege `_test` checks.
+- **Why:** Reproduces the full production-build + real-PostgreSQL verification gate reproducibly in clean ephemeral CI containers.

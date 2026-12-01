@@ -297,5 +297,28 @@
   - Verified both `session3-browser.spec.ts` and new `session4-browser.spec.ts` (dispatcher inspection + note creation + XSS escaping + timeline pagination + absence of tech controls, technician `/my-jobs` -> `Start Travel` -> `Mark On Site` -> 0-part completion `409` rejection -> decimal-safe part recording -> note -> completion without full-page reload, `409` stale `expectedUpdatedAt` conflict refresh, archived/completed control removal, post-unassignment `404` concealment, and BFF CSRF `403` / method `405` enforcement).
 
 ### Remaining Limitations
-- No `.github` CI workflow exists in this repository yet, so all verification remains local.
-- Session 5–6 features (dashboard KPIs/14-day chart, bulk assignment, search/filter/sort, daily CSV export, running-late alerts, and cloud deployment verification) remain deferred to Sessions 5–6.
+- See Session 4.1 below regarding CI addition; Session 5–6 features (dashboard KPIs/14-day chart, bulk assignment, search/filter/sort, daily CSV export, running-late alerts, and cloud deployment verification) remain deferred to Sessions 5–6.
+
+---
+
+## 11. Session 4.1: Final Hardening & Closure
+
+### Estimated vs. Actual Time
+- **Session 4.1 estimated time:** ~1.5 hours
+- **Session 4.1 actual time spent:** _To be filled in by author_
+
+### Features Implemented
+- **Event-Type Metadata Allowlist (`apps/api/src/events/event-metadata.sanitizer.ts`, `job-event.service.ts`):**
+  - Replaced generic `metadata` object forwarding in `JobEventService` response mapping with `sanitizeEventMetadata`, applying explicit per-`JobEventType` allowlists and strict primitive/nested validation (including `JOB_UPDATED.changes` old/new pairs) while stripping unknown top-level and nested keys without breaking append-only DB history.
+- **Complete Parts & Notes Pagination (`apps/api/src/parts/parts.service.ts`, `JobPartsPanel.tsx`, `JobNotesPanel.tsx`, `JobDetailClient.tsx`):**
+  - Ordered `GET /jobs/:jobId/parts` newest-first (`createdAt DESC, id DESC`) so newly recorded entries appear on Page 1 alongside bounded pagination (`pageSize=25`).
+  - Added full pagination state (`page`, `total`, `totalPages`), `Showing X of Y` counters, `"Load older parts"` / `"Load older notes"` controls, duplicate-free merges sorted chronologically for reading, loading/error/retry/empty states, and no-reload Page 1 refresh on submission.
+- **GitHub Actions CI Workflow (`.github/workflows/ci.yml`):**
+  - Added CI for `push` to `main` and `pull_request` using Node.js 22, pnpm `10.6.5`, ephemeral `postgres:17-alpine` service container, dynamically generated random non-production test secrets, `provision-local-test-db.ts` least-privilege `_test` provisioning, Prisma validate/generate/deploy/status, typecheck, lint, production build, backend Jest suite, and Playwright Chromium (`--with-deps`) E2E suite.
+
+### Tests Executed
+- **Backend Jest Suite (`pnpm test` — 12 suites, 94 tests passing):** Added unit tests (`event-metadata.sanitizer.spec.ts`) plus PostgreSQL E2E tests (`session4-lifecycle-parts-events.e2e-spec.ts`) covering injected top-level/nested metadata stripping and >100 parts/notes (`105` each) across 5 pages without skips or duplicates.
+- **Playwright Chromium Suite (`pnpm --filter web test:e2e` — 3 passed):** Verified >100 parts/notes pagination (`105` seeded -> incremental load -> error/retry recovery -> `Part 106` / `Note 106` reset to `Showing 25 of 106` without reload) alongside Session 3 and Session 4 core workflows.
+
+### Remaining Limitations
+- Cloud deployment environments (Vercel, Render, managed PostgreSQL) and Session 5 operational features (dashboard KPIs/chart, search/filter/sort, bulk assignment, CSV export, running-late alerts) remain deferred to Sessions 5–6.

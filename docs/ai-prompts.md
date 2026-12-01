@@ -206,3 +206,22 @@ Requested complete Session 4 implementation end-to-end against real PostgreSQL a
 - **Next.js App Router dynamic slug constraint:** Reused the existing `/api/jobs/[id]` directory for `status`, `parts`, `notes`, and `events` BFF routes so Next.js 15 builds cleanly without conflicting `[id]` vs `[jobId]` sibling slugs.
 - **Playwright strict-mode `<li>` isolation & port cleanup:** Built `JobNotesPanel` and `JobTimelinePanel` with `<article>` elements (avoiding `<li>` collisions with Session 3's `page.locator('li', { hasText: 'Arjun Nair' })`) and added `waitForPortFree` + `stopProcessAndWait` in `session4-browser.spec.ts` so sequential Playwright specs start cleanly on ports `3100`/`3101`.
 - **Verification results:** Verified `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` (11 suites, 88 tests passing), and `pnpm --filter web test:e2e` (2 Playwright Chromium specs passing).
+
+---
+
+## 11. Session 4.1 — Final Hardening & Closure
+
+### Prompt
+Requested three targeted closure fixes on `main` (`a490281aff5b72e65573f5463a30cbaaaa441aee`) before marking Session 4 closed:
+1. Replace generic timeline event metadata serialization in `JobEventService` with an explicit event-type-specific allowlist and nested validation (`sanitizeEventMetadata`), plus tests injecting unexpected top-level/nested fields.
+2. Complete >100 record pagination (`Load older` control, counts, deduplication, error/retry, reset-on-add without reload) in `JobPartsPanel` and `JobNotesPanel`, plus backend/browser tests with >100 parts and >100 notes.
+3. Add `.github/workflows/ci.yml` (Node.js 22, pnpm `10.6.5`, ephemeral PostgreSQL 17 service, least-privilege `_test` provisioning, ephemeral secrets, Prisma checks, typecheck, lint, build, Jest, Playwright Chromium E2E) and verify full local regression + pushed CI run pass.
+
+### What was generated / changed
+- **API & Unit/E2E Tests (`apps/api/`):** Added `src/events/event-metadata.sanitizer.ts` and `event-metadata.sanitizer.spec.ts`, wired `sanitizeEventMetadata` into `JobEventService.mapJobEventToDto`, updated `PartsService.listParts` ordering to `createdAt DESC, id DESC`, and expanded `test/session4-lifecycle-parts-events.e2e-spec.ts` with metadata injection and 105-item pagination tests.
+- **Web Pagination & Browser Tests (`apps/web/`):** Completed incremental pagination, error/retry, and Page-1 reset triggers across `JobPartsPanel.tsx`, `JobNotesPanel.tsx`, and `JobDetailClient.tsx`, and added a >100-item Playwright browser test in `e2e/session4-browser.spec.ts`.
+- **CI & Docs:** Added `.github/workflows/ci.yml` and updated `docs/*.md` and `SUBMISSION.md`.
+
+### What was corrected & manually verified
+- **Relative seed timestamps for high-volume browser pagination test:** Adjusted `highVolumeJob` seeded part timestamps to be relative to `Date.now() - 1_000_000` so newly submitted live `Part 106` records always sort ahead of seeded items regardless of host/CI wall-clock date.
+- **Verification results:** Executed the full local pipeline (`pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` — **12 suites, 94 tests**, and `pnpm --filter web test:e2e` — **3 Playwright Chromium specs**) and verified green GitHub Actions CI on the pushed `main` commit.

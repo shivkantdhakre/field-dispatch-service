@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status key:** Throughout this document, **Implemented (Sessions 1–4)** describes components built and verified in code, while **Planned (Sessions 5–6)** describes the designed architecture and deployment-specific settings.
+> **Status key:** Throughout this document, **Implemented (Sessions 1–4.1)** describes components built and verified in code, while **Planned (Sessions 5–6)** describes the designed architecture and deployment-specific settings.
 
 ---
 
@@ -10,6 +10,7 @@ Field Service Dispatch is structured as a **TypeScript modular monolith** inside
 
 ```text
 field-service-dispatch/
+├── .github/workflows/ci.yml  # GitHub Actions Node 22 + pnpm 10.6.5 + PostgreSQL 17 CI pipeline
 ├── apps/
 │   ├── web/    # Next.js 15 (App Router, React 19, Tailwind CSS v4) + Same-Origin BFF
 │   └── api/    # NestJS 11 REST API + Prisma 6 ORM + SQL migrations
@@ -180,8 +181,8 @@ UNASSIGNED ──▶ ASSIGNED ──▶ EN_ROUTE ──▶ ON_SITE ──▶ COM
 - **Implemented (Session 4):**
   - **Lifecycle State Machine (`PATCH /jobs/:id/status`):** `TECHNICIAN`-only (`403` for dispatchers) forward-only transitions `ASSIGNED -> EN_ROUTE` (`STATUS_CHANGED`), `EN_ROUTE -> ON_SITE` (`STATUS_CHANGED`), and `ON_SITE -> COMPLETED` (`JOB_COMPLETED`). Requires active technician assignment (`404` concealment otherwise), non-archived job (`409`), and exact `expectedUpdatedAt` match (`409` if stale). Rejects skipped, backward, same-state, `UNASSIGNED`, and terminal `COMPLETED` transitions (`409`).
   - **Completion Gate & Scheduling Consistency:** Completing (`ON_SITE -> COMPLETED`) acquires the `jobs` `FOR UPDATE` lock first, locks all actively assigned technician `users` rows in sorted UUID order (`SchedulingService.lockTechnicianRowsForUpdate`), re-reads active assignments, requires non-empty `completionNote` (`1..4000` chars, `400`) and `>= 1` persisted `PartUsage` row (`409`), stamps `completedAt` via PostgreSQL `clock_timestamp()`, and commits `JOB_COMPLETED` in the same transaction so overlapping availability checks immediately observe completion without partial state races.
-  - **Parts Used (`POST /jobs/:jobId/parts`, `GET /jobs/:jobId/parts`):** Actively assigned technicians record parts (`partName` `1..200` chars, positive `DECIMAL(10,2)` `0.01..99999999.99` parsed via `Prisma.Decimal`) on `ASSIGNED`/`EN_ROUTE`/`ON_SITE` non-archived jobs, atomically writing `PartUsage` and `PART_RECORDED` (`partUsageId`, `partName`, canonical `quantity`) via `JobEventService`. Dispatchers have read-only access (`GET`); unauthorized technicians receive `404`.
-  - **Immutable Notes & Timeline (`POST /jobs/:jobId/notes`, `GET /jobs/:jobId/events`):** Dispatchers (any non-archived job) and actively assigned technicians (assigned non-archived jobs, `404` otherwise) append `NOTE_ADDED` events (`1..4000` chars), permitted on non-archived `COMPLETED` jobs as supplemental context without altering terminal status. `GET /jobs/:jobId/events` enforces `404` technician concealment and returns bounded paginated history (default `25`, max `100`, optional `eventType` filter) ordered authoritatively by `eventSequence DESC` with safe actor fields (`id`, `name`).
+  - **Parts Used (`POST /jobs/:jobId/parts`, `GET /jobs/:jobId/parts`):** Actively assigned technicians record parts (`partName` `1..200` chars, positive `DECIMAL(10,2)` `0.01..99999999.99` parsed via `Prisma.Decimal`) on `ASSIGNED`/`EN_ROUTE`/`ON_SITE` non-archived jobs, atomically writing `PartUsage` and `PART_RECORDED` (`partUsageId`, `partName`, canonical `quantity`) via `JobEventService`. Dispatchers have read-only access (`GET`); unauthorized technicians receive `404`. `GET /jobs/:jobId/parts` orders newest first (`createdAt DESC, id DESC`) with bounded pagination (default `25`, max `100`) so newly added parts appear immediately on Page 1 alongside incremental "Load older parts" browsing.
+  - **Immutable Notes & Timeline (`POST /jobs/:jobId/notes`, `GET /jobs/:jobId/events`):** Dispatchers (any non-archived job) and actively assigned technicians (assigned non-archived jobs, `404` otherwise) append `NOTE_ADDED` events (`1..4000` chars), permitted on non-archived `COMPLETED` jobs as supplemental context without altering terminal status. `GET /jobs/:jobId/events` enforces `404` technician concealment, returns bounded paginated history (default `25`, max `100`, optional `eventType` filter) ordered authoritatively by `eventSequence DESC` with safe actor fields (`id`, `name`), and sanitizes every `metadata` payload through [`sanitizeEventMetadata`](../apps/api/src/events/event-metadata.sanitizer.ts) (strict event-type-specific allowlist and nested validation) before serializing API responses.
 
 ### Endpoint Authorization Matrix (Sessions 2–4)
 
