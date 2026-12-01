@@ -31,8 +31,8 @@ export default async function DashboardPage() {
           </h2>
           <p className="mt-1.5 text-sm text-slate-600">
             {isDispatcher
-              ? 'Create, review, edit, archive, restore, and assign technicians to service jobs without scheduling conflicts.'
-              : 'View active service jobs currently assigned to your account.'}
+              ? 'Create, review, edit, archive, restore, assign technicians, add notes, and inspect full job timelines.'
+              : 'View active service jobs assigned to your account, advance status, record parts used, and add notes.'}
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <Link
@@ -65,12 +65,11 @@ export default async function DashboardPage() {
             Planned Modules
           </p>
           <h2 className="mt-1 text-base font-semibold text-slate-800">
-            Lifecycle, Parts & Analytics
+            Analytics, Bulk Dispatch & Alerts
           </h2>
           <p className="mt-1.5 text-sm text-slate-600">
-            Job status transitions, parts usage, and full timeline notes arrive
-            in Session 4. Dashboard KPIs, 14-day completion charts, bulk
-            assignment, CSV export, and running-late alerts arrive in Session 5.
+            Dashboard KPIs, 14-day completion charts, bulk assignment, daily
+            CSV export, and running-late alerts arrive in Session 5.
           </p>
         </div>
       </div>

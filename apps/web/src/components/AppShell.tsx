@@ -36,7 +36,6 @@ export function AppShell({
         ]
       : [
           { label: 'My Jobs', href: '/my-jobs' },
-          { label: 'Job History', disabled: true, badge: 'Session 4' },
         ];
 
   async function handleLogout() {

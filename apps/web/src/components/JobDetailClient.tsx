@@ -2,15 +2,26 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   formatDateTimeInBusinessTz,
   formatScheduledWindow,
 } from '@/lib/datetime';
-import type { JobRecord, UserRole } from '@/lib/types';
+import type {
+  ApiErrorBody,
+  JobRecord,
+  PaginatedPartUsagesResponse,
+  PartUsageRecord,
+  UserRole,
+} from '@/lib/types';
 import { AssignmentModal } from './AssignmentModal';
+import { extractErrorMessage } from './ConflictAlert';
 import { PriorityBadge, StatusBadge, shortJobRef } from './JobBadges';
 import { JobDetailActions } from './JobDetailActions';
+import { JobLifecyclePanel } from './JobLifecyclePanel';
+import { JobNotesPanel } from './JobNotesPanel';
+import { JobPartsPanel } from './JobPartsPanel';
+import { JobTimelinePanel } from './JobTimelinePanel';
 
 export function JobDetailClient({
   initialJob,
@@ -27,14 +38,79 @@ export function JobDetailClient({
   const [job, setJob] = useState<JobRecord>(initialJob);
   const [showAssignmentModal, setShowAssignmentModal] = useState(false);
 
+  const [parts, setParts] = useState<PartUsageRecord[]>([]);
+  const [partsTotal, setPartsTotal] = useState(0);
+  const [isLoadingParts, setIsLoadingParts] = useState(true);
+  const [partsError, setPartsError] = useState<string | null>(null);
+  const [timelineRefreshTrigger, setTimelineRefreshTrigger] = useState(0);
+
   const isDispatcher = role === 'DISPATCHER';
   const isArchived = job.archivedAt !== null;
   const canManageAssignments =
     isDispatcher && !isArchived && job.status !== 'COMPLETED';
 
+  const loadParts = useCallback(async () => {
+    setIsLoadingParts(true);
+    setPartsError(null);
+    try {
+      const response = await fetch(
+        `/api/jobs/${job.id}/parts?page=1&pageSize=100`,
+        { cache: 'no-store' },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
+        throw new Error(
+          extractErrorMessage(body, 'Failed to load recorded parts.'),
+        );
+      }
+      const payload = (await response.json()) as PaginatedPartUsagesResponse;
+      setParts(payload.data);
+      setPartsTotal(payload.meta.total);
+    } catch (error) {
+      setPartsError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to load recorded parts.',
+      );
+    } finally {
+      setIsLoadingParts(false);
+    }
+  }, [job.id]);
+
+  useEffect(() => {
+    void loadParts();
+  }, [loadParts]);
+
   function handleJobUpdated(updated: JobRecord) {
     setJob(updated);
+    setTimelineRefreshTrigger((prev) => prev + 1);
     router.refresh();
+  }
+
+  async function handleRefreshJob() {
+    const response = await fetch(`/api/jobs/${job.id}`, { cache: 'no-store' });
+    if (response.ok) {
+      const fresh = (await response.json()) as JobRecord;
+      setJob(fresh);
+    }
+    await loadParts();
+    setTimelineRefreshTrigger((prev) => prev + 1);
+    router.refresh();
+  }
+
+  function handlePartRecorded(createdPart: PartUsageRecord) {
+    setParts((prev) => {
+      if (prev.some((p) => p.id === createdPart.id)) {
+        return prev;
+      }
+      return [...prev, createdPart];
+    });
+    setPartsTotal((prev) => prev + 1);
+    setTimelineRefreshTrigger((prev) => prev + 1);
+  }
+
+  function handleNoteAdded() {
+    setTimelineRefreshTrigger((prev) => prev + 1);
   }
 
   return (
@@ -65,6 +141,16 @@ export function JobDetailClient({
           onJobUpdated={handleJobUpdated}
         />
       </div>
+
+      <JobLifecyclePanel
+        job={job}
+        role={role}
+        currentUserId={currentUserId}
+        businessTimezone={businessTimezone}
+        partsCount={partsTotal}
+        onJobUpdated={handleJobUpdated}
+        onRefreshRequested={handleRefreshJob}
+      />
 
       <div className="grid gap-6 md:grid-cols-3">
         <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm md:col-span-2">
@@ -97,17 +183,6 @@ export function JobDetailClient({
               </p>
             </div>
           </div>
-
-          {job.completionNote ? (
-            <div className="border-t border-slate-100 pt-4">
-              <p className="text-xs font-medium text-slate-500">
-                Completion Note
-              </p>
-              <p className="mt-1 text-sm text-slate-800">
-                {job.completionNote}
-              </p>
-            </div>
-          ) : null}
         </div>
 
         <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -193,6 +268,34 @@ export function JobDetailClient({
           </div>
         </div>
       </div>
+
+      <JobPartsPanel
+        job={job}
+        role={role}
+        currentUserId={currentUserId}
+        businessTimezone={businessTimezone}
+        parts={parts}
+        partsTotal={partsTotal}
+        isLoading={isLoadingParts}
+        errorMessage={partsError}
+        onRetry={() => void loadParts()}
+        onPartRecorded={handlePartRecorded}
+      />
+
+      <JobNotesPanel
+        job={job}
+        role={role}
+        currentUserId={currentUserId}
+        businessTimezone={businessTimezone}
+        refreshTrigger={timelineRefreshTrigger}
+        onNoteAdded={handleNoteAdded}
+      />
+
+      <JobTimelinePanel
+        jobId={job.id}
+        businessTimezone={businessTimezone}
+        refreshTrigger={timelineRefreshTrigger}
+      />
 
       <div>
         <Link
