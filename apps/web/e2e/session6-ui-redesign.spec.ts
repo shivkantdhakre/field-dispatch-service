@@ -1,0 +1,562 @@
+import { ChildProcess, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import net from 'node:net';
+import path from 'node:path';
+import { expect, Page, test } from '@playwright/test';
+
+const repoRoot = path.resolve(__dirname, '../../..');
+const apiRequire = createRequire(path.join(repoRoot, 'apps/api/package.json'));
+
+interface Argon2Module {
+  argon2id: number;
+  hash: (plain: string, options?: { type?: number }) => Promise<string>;
+}
+
+interface PrismaClientLike {
+  $connect: () => Promise<void>;
+  $disconnect: () => Promise<void>;
+  $queryRaw: <T>(
+    strings: TemplateStringsArray,
+    ...values: unknown[]
+  ) => Promise<T>;
+  $executeRawUnsafe: (sql: string, ...values: unknown[]) => Promise<number>;
+  user: {
+    create: (args: { data: Record<string, unknown> }) => Promise<{ id: string }>;
+  };
+  job: {
+    create: (args: { data: Record<string, unknown> }) => Promise<{ id: string }>;
+  };
+}
+
+interface PrismaModule {
+  PrismaClient: new (options?: {
+    datasources?: { db?: { url?: string } };
+  }) => PrismaClientLike;
+  JobPriority: Record<'LOW' | 'NORMAL' | 'HIGH' | 'URGENT', string>;
+  JobStatus: Record<
+    'UNASSIGNED' | 'ASSIGNED' | 'EN_ROUTE' | 'ON_SITE' | 'COMPLETED',
+    string
+  >;
+  UserRole: Record<'DISPATCHER' | 'TECHNICIAN', string>;
+}
+
+const argon2 = apiRequire('argon2') as Argon2Module;
+const { PrismaClient, JobPriority, JobStatus, UserRole } = apiRequire(
+  '@prisma/client',
+) as PrismaModule;
+
+const VIEWPORTS = [
+  { name: '1440x900', width: 1440, height: 900 },
+  { name: '1280x800', width: 1280, height: 800 },
+  { name: '1024x768', width: 1024, height: 768 },
+  { name: '768x1024', width: 768, height: 1024 },
+  { name: '390x844', width: 390, height: 844 },
+] as const;
+
+function loadRootEnvIfMissing(): void {
+  const envPath = path.join(repoRoot, '.env');
+  if (!fs.existsSync(envPath)) {
+    return;
+  }
+  const raw = fs.readFileSync(envPath, 'utf8');
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) {
+      continue;
+    }
+    const key = trimmed.slice(0, eq).trim();
+    const value = trimmed.slice(eq + 1).trim();
+    if (!process.env[key]) {
+      process.env[key] = value;
+    }
+  }
+}
+
+async function waitForPortFree(port: number): Promise<void> {
+  for (let i = 0; i < 40; i += 1) {
+    const inUse = await new Promise<boolean>((resolve) => {
+      const socket = net.createConnection({ host: '127.0.0.1', port });
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once('error', () => {
+        socket.destroy();
+        resolve(false);
+      });
+    });
+    if (!inUse) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+async function waitForHttp(url: string, label: string): Promise<void> {
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      const response = await fetch(url);
+      if (response.status < 500) {
+        return;
+      }
+    } catch {
+      // Retry until ready
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  throw new Error(`Timed out waiting for ${label} at ${url}`);
+}
+
+async function stopProcessAndWait(proc?: ChildProcess): Promise<void> {
+  if (!proc || proc.exitCode !== null) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => resolve(), 5000);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    proc.kill();
+  });
+}
+
+function assertSafeLocalTestDbUrl(): string {
+  if ((process.env.NODE_ENV || '').trim().toLowerCase() === 'production') {
+    throw new Error('Refusing browser E2E test setup in NODE_ENV=production');
+  }
+  const testDbUrl = process.env.TEST_DATABASE_URL?.trim();
+  if (!testDbUrl) {
+    throw new Error('TEST_DATABASE_URL must be configured in .env');
+  }
+  const parsed = new URL(testDbUrl);
+  const dbName = parsed.pathname.replace(/^\/+/, '');
+  if (!dbName.endsWith('_test')) {
+    throw new Error(`Refusing non-_test database: ${dbName}`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+    throw new Error(
+      `Browser E2E harness requires loopback test DB host, got ${host}`,
+    );
+  }
+  return testDbUrl;
+}
+
+async function assertNoHorizontalOverflow(page: Page, routeLabel: string) {
+  const overflow = await page.evaluate(() => {
+    return Math.max(
+      0,
+      document.documentElement.scrollWidth - window.innerWidth,
+    );
+  });
+  expect(
+    overflow,
+    `Expected zero horizontal overflow on ${routeLabel}`,
+  ).toBeLessThanOrEqual(1);
+}
+
+test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', () => {
+  let apiProc: ChildProcess | undefined;
+  let webProc: ChildProcess | undefined;
+  let prisma: PrismaClientLike | undefined;
+
+  let activeJobId = '';
+  let hiddenJobId = '';
+
+  const dispEmail = 'disp.s6pw@dispatch.local';
+  const dispPass = 'PlaywrightS6Disp!123';
+  const arjunEmail = 'arjun.s6pw@dispatch.local';
+  const arjunPass = 'PlaywrightS6Arjun!123';
+  const vikramEmail = 'vikram.s6pw@dispatch.local';
+  const vikramPass = 'PlaywrightS6Vikram!123';
+
+  test.beforeAll(async () => {
+    loadRootEnvIfMissing();
+    const testDbUrl = assertSafeLocalTestDbUrl();
+
+    const apiDistEntry = path.join(repoRoot, 'apps/api/dist/main.js');
+    if (!fs.existsSync(apiDistEntry)) {
+      throw new Error(
+        'Missing apps/api/dist/main.js; run `pnpm build` before running browser E2E tests.',
+      );
+    }
+
+    await waitForPortFree(3101);
+    await waitForPortFree(3100);
+
+    prisma = new PrismaClient({ datasources: { db: { url: testDbUrl } } });
+    await prisma.$connect();
+
+    const identityRows = await prisma.$queryRaw<
+      Array<{
+        db: string;
+        isSuperuser: boolean;
+        canCreateDb: boolean;
+        canCreateRole: boolean;
+      }>
+    >`
+      SELECT
+        current_database() AS "db",
+        r.rolsuper AS "isSuperuser",
+        r.rolcreatedb AS "canCreateDb",
+        r.rolcreaterole AS "canCreateRole"
+      FROM pg_roles r
+      WHERE r.rolname = current_user
+    `;
+    const identity = identityRows[0];
+    if (
+      !identity ||
+      !identity.db.endsWith('_test') ||
+      identity.isSuperuser ||
+      identity.canCreateDb ||
+      identity.canCreateRole
+    ) {
+      throw new Error(
+        `Unsafe test DB identity for browser E2E: ${JSON.stringify(identity)}`,
+      );
+    }
+
+    await prisma.$executeRawUnsafe(
+      `TRUNCATE TABLE "login_rate_limits", "late_alert_dismissals", "part_usages", "job_events", "job_assignments", "jobs", "users" RESTART IDENTITY CASCADE`,
+    );
+
+    const [dispHash, arjunHash, vikramHash] = await Promise.all([
+      argon2.hash(dispPass, { type: argon2.argon2id }),
+      argon2.hash(arjunPass, { type: argon2.argon2id }),
+      argon2.hash(vikramPass, { type: argon2.argon2id }),
+    ]);
+
+    const disp = await prisma.user.create({
+      data: {
+        name: 'Meera Deshmukh',
+        email: dispEmail,
+        passwordHash: dispHash,
+        role: UserRole.DISPATCHER,
+        isActive: true,
+      },
+    });
+    const arjun = await prisma.user.create({
+      data: {
+        name: 'Arjun Nair',
+        email: arjunEmail,
+        passwordHash: arjunHash,
+        role: UserRole.TECHNICIAN,
+        isActive: true,
+      },
+    });
+    await prisma.user.create({
+      data: {
+        name: 'Vikram Patel',
+        email: vikramEmail,
+        passwordHash: vikramHash,
+        role: UserRole.TECHNICIAN,
+        isActive: true,
+      },
+    });
+
+    const now = Date.now();
+    const activeJob = await prisma.job.create({
+      data: {
+        customerName: 'Apex Multi-Specialty Diagnostic & Critical Care Wing',
+        siteAddress: '450 Residency Road, Level 4 Penthouse, Bengaluru 560025',
+        workDescription: 'Chiller isolation valve replacement and calibration.',
+        priority: JobPriority.URGENT,
+        scheduledStartAt: new Date(now - 90 * 60_000),
+        estimatedDurationMinutes: 60,
+        status: JobStatus.ON_SITE,
+        scheduleVersion: 1,
+        lastEventSequence: 3,
+        createdById: disp.id,
+        assignments: {
+          create: {
+            technicianId: arjun.id,
+            assignedById: disp.id,
+          },
+        },
+        partUsages: {
+          create: {
+            partName: 'Brass Isolation Valve 3/4"',
+            quantity: '1.00',
+            recordedById: arjun.id,
+          },
+        },
+        events: {
+          create: [
+            {
+              eventSequence: 1,
+              actorId: disp.id,
+              eventType: 'JOB_CREATED',
+              newStatus: JobStatus.UNASSIGNED,
+              metadata: {},
+            },
+            {
+              eventSequence: 2,
+              actorId: disp.id,
+              eventType: 'TECHNICIAN_ASSIGNED',
+              previousStatus: JobStatus.UNASSIGNED,
+              newStatus: JobStatus.ASSIGNED,
+              metadata: { technicianId: arjun.id, technicianName: 'Arjun Nair' },
+            },
+            {
+              eventSequence: 3,
+              actorId: disp.id,
+              eventType: 'NOTE_ADDED',
+              metadata: {
+                note: 'Facilities supervisor requested B2 panel check.',
+              },
+            },
+          ],
+        },
+      },
+    });
+    activeJobId = activeJob.id;
+
+    const hiddenJob = await prisma.job.create({
+      data: {
+        customerName: 'Koramangala Precision Labs',
+        siteAddress: '88 80 Feet Road, Koramangala, Bengaluru',
+        workDescription: 'Scheduled compressor alignment check.',
+        priority: JobPriority.NORMAL,
+        scheduledStartAt: new Date(now + 24 * 60 * 60_000),
+        estimatedDurationMinutes: 45,
+        status: JobStatus.UNASSIGNED,
+        scheduleVersion: 1,
+        lastEventSequence: 1,
+        createdById: disp.id,
+        events: {
+          create: {
+            eventSequence: 1,
+            actorId: disp.id,
+            eventType: 'JOB_CREATED',
+            newStatus: JobStatus.UNASSIGNED,
+            metadata: {},
+          },
+        },
+      },
+    });
+    hiddenJobId = hiddenJob.id;
+
+    const serverEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      NODE_ENV: 'production',
+      ALLOW_LOOPBACK_HTTP_IN_PRODUCTION: 'true',
+      DATABASE_URL: testDbUrl,
+      API_PORT: '3101',
+      BACKEND_API_URL: 'http://localhost:3101',
+      APP_ORIGIN: 'http://localhost:3100',
+    };
+
+    apiProc = spawn(process.execPath, [apiDistEntry], {
+      cwd: repoRoot,
+      env: serverEnv,
+      stdio: 'pipe',
+    });
+    await waitForHttp('http://localhost:3101/health', 'NestJS API');
+
+    const webRequire = createRequire(
+      path.join(repoRoot, 'apps/web/package.json'),
+    );
+    const nextBin = webRequire.resolve('next/dist/bin/next');
+    webProc = spawn(process.execPath, [nextBin, 'start', '-p', '3100'], {
+      cwd: path.join(repoRoot, 'apps/web'),
+      env: serverEnv,
+      stdio: 'pipe',
+    });
+    await waitForHttp('http://localhost:3100/login', 'Next.js Web');
+  });
+
+  test.afterAll(async () => {
+    await stopProcessAndWait(webProc);
+    await stopProcessAndWait(apiProc);
+    if (prisma) {
+      await prisma
+        .$executeRawUnsafe(
+          `TRUNCATE TABLE "login_rate_limits", "late_alert_dismissals", "part_usages", "job_events", "job_assignments", "jobs", "users" RESTART IDENTITY CASCADE`,
+        )
+        .catch(() => {});
+      await prisma.$disconnect();
+    }
+  });
+
+  test('verifies redesigned visual assets, zero overflow across 5 viewports, drawer & archive dialogs, and reduced-motion accessibility', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // 1. Landing hero image & login password visibility + inline error banner
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    const heroImg = page.locator('main img').first();
+    await expect(heroImg).toBeVisible();
+    const imgLoaded = await heroImg.evaluate((el) => {
+      const img = el as HTMLImageElement;
+      return img.complete && img.naturalWidth > 0;
+    });
+    expect(imgLoaded).toBe(true);
+    await assertNoHorizontalOverflow(page, '/ @ 1440x900');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(page, '/ @ 390x844');
+
+    await page.goto('/login');
+    await assertNoHorizontalOverflow(page, '/login @ 390x844');
+
+    const passwordInput = page.getByLabel('Password', { exact: true });
+    await expect(passwordInput).toHaveAttribute('type', 'password');
+    await page.getByRole('button', { name: 'Show password' }).click();
+    await expect(passwordInput).toHaveAttribute('type', 'text');
+    await page.getByRole('button', { name: 'Hide password' }).click();
+    await expect(passwordInput).toHaveAttribute('type', 'password');
+
+    await page.getByLabel('Email address').fill('invalid@dispatch.local');
+    await passwordInput.fill('WrongPassword!123');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.locator('form [role="alert"]')).toBeVisible();
+
+    // 2. Dispatcher sign-in -> verify all 5 viewports & table action visibility
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByLabel('Email address').fill(dispEmail);
+    await passwordInput.fill(dispPass);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.waitForURL('**/dashboard');
+
+    await expect(page.getByTestId('kpi-active-jobs')).toBeVisible();
+    for (const vp of VIEWPORTS) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await assertNoHorizontalOverflow(page, `/dashboard @ ${vp.name}`);
+    }
+
+    // /jobs across key viewports + confirm Archive action button is visible (unclipped)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/jobs');
+    await expect(page.getByText('Koramangala Precision Labs').first()).toBeVisible();
+
+    for (const vp of VIEWPORTS) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await assertNoHorizontalOverflow(page, `/jobs @ ${vp.name}`);
+      const row = page
+        .locator('tr', { hasText: 'Koramangala Precision Labs' })
+        .first();
+      const archiveBtn = row.getByRole('button', { name: 'Archive' });
+      await expect(archiveBtn).toBeVisible();
+      const box = await archiveBtn.boundingBox();
+      expect(box).not.toBeNull();
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(vp.width);
+    }
+
+    // 3. Archive Confirmation Dialog & Restore flow
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const hiddenRow = page
+      .locator('tr', { hasText: 'Koramangala Precision Labs' })
+      .first();
+    await hiddenRow.getByRole('button', { name: 'Archive' }).click();
+    const confirmDialog = page.getByRole('dialog');
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(confirmDialog).toHaveCount(0);
+    await expect(hiddenRow).toBeVisible();
+
+    await hiddenRow.getByRole('button', { name: 'Archive' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Confirm Archive' })
+      .click();
+    await expect(
+      page.locator('tr', { hasText: 'Koramangala Precision Labs' }),
+    ).toHaveCount(0);
+
+    await page.getByLabel('Include archived').check();
+    const archivedRow = page
+      .locator('tr', { hasText: 'Koramangala Precision Labs' })
+      .first();
+    await expect(archivedRow).toBeVisible();
+    await archivedRow.getByRole('button', { name: 'Restore' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Confirm Restore' })
+      .click();
+    await page.getByLabel('Include archived').uncheck();
+    await expect(
+      page.locator('tr', { hasText: 'Koramangala Precision Labs' }).first(),
+    ).toBeVisible();
+
+    // 4. Mobile drawer open + Escape dismissal at 390x844
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Menu' }).click();
+    const drawer = page.getByRole('dialog', {
+      name: 'Primary navigation drawer',
+    });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('link', { name: 'All Jobs' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+
+    // Other dispatcher views zero overflow check
+    for (const route of ['/alerts', '/technicians', '/bulk-dispatch', `/jobs/${activeJobId}`]) {
+      await page.goto(route);
+      await page.waitForLoadState('networkidle');
+      await assertNoHorizontalOverflow(page, `${route} @ 390x844`);
+    }
+
+    // Sign out dispatcher
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: /Meera Deshmukh/ }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await page.waitForURL('**/login');
+
+    // 5. Technician sign-in with prefers-reduced-motion: reduce + My Jobs viewport checks
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.getByLabel('Email address').fill(arjunEmail);
+    await page.getByLabel('Password', { exact: true }).fill(arjunPass);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.waitForURL('**/dashboard');
+    await expect(
+      page.getByText('Apex Multi-Specialty Diagnostic & Critical Care Wing').first(),
+    ).toBeVisible();
+
+    await page.goto('/my-jobs');
+    for (const vp of VIEWPORTS) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await assertNoHorizontalOverflow(page, `/my-jobs @ ${vp.name}`);
+      const viewLink = page
+        .locator('tr', { hasText: 'Apex Multi-Specialty' })
+        .first()
+        .getByRole('link', { name: 'View' });
+      await expect(viewLink).toBeVisible();
+      const box = await viewLink.boundingBox();
+      expect(box).not.toBeNull();
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(vp.width);
+    }
+
+    // Concealment screen renders cleanly without overflow
+    await page.goto(`/jobs/${hiddenJobId}`);
+    await expect(page.getByText('Job Unavailable').first()).toBeVisible();
+    await assertNoHorizontalOverflow(page, '/jobs/unavailable @ 390x844');
+
+    // Sign out Arjun -> sign in Vikram -> verify empty SVG state on /my-jobs
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: /Arjun Nair/ }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await page.waitForURL('**/login');
+
+    await page.getByLabel('Email address').fill(vikramEmail);
+    await page.getByLabel('Password', { exact: true }).fill(vikramPass);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.waitForURL('**/dashboard');
+    await page.goto('/my-jobs');
+    await expect(page.getByText('No assigned jobs').first()).toBeVisible();
+    await expect(page.locator('main svg').first()).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+});
