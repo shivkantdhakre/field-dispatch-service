@@ -428,7 +428,7 @@ export function AssignmentModal({
                           >
                             <option value="">
                               {availableTechnicians.length === 0
-                                ? 'No other active technicians available'
+                                ? 'No other active technician accounts to select'
                                 : 'Select replacement technician...'}
                             </option>
                             {availableTechnicians.map((candidate) => (
@@ -506,7 +506,7 @@ export function AssignmentModal({
                 </p>
               ) : technicians.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  No active technicians available in the system.
+                  No active technician accounts found in the system.
                 </p>
               ) : (
                 <>

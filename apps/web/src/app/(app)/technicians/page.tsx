@@ -56,7 +56,7 @@ export default async function TechniciansPage() {
             No active technicians found
           </p>
           <p className="mt-1 text-sm text-slate-500">
-            Active technician accounts will appear here when available.
+            Active technician accounts will appear here once provisioned.
           </p>
         </div>
       ) : (
@@ -67,7 +67,7 @@ export default async function TechniciansPage() {
                 <tr>
                   <th className="px-4 py-3">Name</th>
                   <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Availability Status</th>
+                  <th className="px-4 py-3">Account Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
