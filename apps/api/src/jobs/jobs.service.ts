@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   JobEventType,
   JobPriority,
@@ -13,6 +14,12 @@ import {
   UserRole,
 } from '@prisma/client';
 import type { SafeUser } from '../auth/types/authenticated-user';
+import type { AppEnvConfig } from '../common/config/env.config';
+import {
+  addCalendarDays,
+  localMidnightToUtc,
+  parseCalendarDateParts,
+} from '../common/utils/timezone.util';
 import { JobEventService } from '../events/job-event.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -24,7 +31,11 @@ import type {
   JobResponseDto,
   PaginatedJobsResponseDto,
 } from './dto/job-response.dto';
-import type { ListJobsQueryDto } from './dto/list-jobs-query.dto';
+import type {
+  JobSortField,
+  ListJobsQueryDto,
+  SortOrder,
+} from './dto/list-jobs-query.dto';
 import type { ListMyJobsQueryDto } from './dto/list-my-jobs-query.dto';
 import type { TransitionJobStatusDto } from './dto/transition-job-status.dto';
 import type { UpdateJobDto } from './dto/update-job.dto';
@@ -39,13 +50,21 @@ const ALLOWED_LIFECYCLE_TRANSITIONS: Partial<Record<JobStatus, JobStatus>> = {
   [JobStatus.ON_SITE]: JobStatus.COMPLETED,
 };
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class JobsService {
+  private readonly appTimezone: string;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly schedulingService: SchedulingService,
     private readonly jobEventService: JobEventService,
-  ) {}
+    private readonly configService: ConfigService<AppEnvConfig, true>,
+  ) {
+    this.appTimezone = this.configService.get('APP_TIMEZONE', { infer: true });
+  }
 
   async create(
     dto: CreateJobDto,
@@ -107,32 +126,92 @@ export class JobsService {
       );
     }
 
+    if (
+      actor.role === UserRole.TECHNICIAN &&
+      query.technicianId !== undefined
+    ) {
+      throw new BadRequestException(
+        'Technicians cannot filter by technicianId',
+      );
+    }
+
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
     const skip = (page - 1) * pageSize;
 
+    const conditions: Prisma.JobWhereInput[] = [];
+
+    if (actor.role === UserRole.DISPATCHER) {
+      if (!query.includeArchived) {
+        conditions.push({ archivedAt: null });
+      }
+    } else {
+      conditions.push({
+        assignments: {
+          some: {
+            technicianId: actor.id,
+            unassignedAt: null,
+          },
+        },
+      });
+    }
+
+    if (query.search) {
+      const search = query.search;
+      const searchOr: Prisma.JobWhereInput[] = [
+        { customerName: { contains: search, mode: 'insensitive' } },
+        { siteAddress: { contains: search, mode: 'insensitive' } },
+        { workDescription: { contains: search, mode: 'insensitive' } },
+      ];
+      if (UUID_PATTERN.test(search)) {
+        searchOr.push({ id: search.toLowerCase() });
+      }
+      conditions.push({ OR: searchOr });
+    }
+
+    if (query.status !== undefined) {
+      conditions.push({ status: query.status });
+    }
+
+    if (query.priority !== undefined) {
+      conditions.push({ priority: query.priority });
+    }
+
+    if (actor.role === UserRole.DISPATCHER && query.technicianId) {
+      conditions.push({
+        assignments: {
+          some: {
+            technicianId: query.technicianId.toLowerCase(),
+            unassignedAt: null,
+          },
+        },
+      });
+    }
+
+    const dateFilter = this.buildScheduledDateFilter(
+      query.scheduledDateFrom,
+      query.scheduledDateTo,
+    );
+    if (dateFilter) {
+      conditions.push({ scheduledStartAt: dateFilter });
+    }
+
     const where: Prisma.JobWhereInput =
-      actor.role === UserRole.DISPATCHER
-        ? query.includeArchived
-          ? {}
-          : { archivedAt: null }
-        : {
-            assignments: {
-              some: {
-                technicianId: actor.id,
-                unassignedAt: null,
-              },
-            },
-          };
+      conditions.length === 0
+        ? {}
+        : conditions.length === 1
+          ? conditions[0]
+          : { AND: conditions };
+
+    const orderBy = this.buildListOrderBy(
+      query.sortBy ?? 'scheduledStartAt',
+      query.sortOrder ?? 'asc',
+    );
 
     const [jobs, total] = await Promise.all([
       this.prisma.job.findMany({
         where,
-        orderBy: [
-          { scheduledStartAt: 'asc' },
-          { createdAt: 'asc' },
-          { id: 'asc' },
-        ],
+        orderBy,
         skip,
         take: pageSize,
         include: JOB_RESPONSE_INCLUDE,
@@ -149,6 +228,76 @@ export class JobsService {
         totalPages: total === 0 ? 0 : Math.ceil(total / pageSize),
       },
     };
+  }
+
+  private buildScheduledDateFilter(
+    scheduledDateFrom?: string,
+    scheduledDateTo?: string,
+  ): Prisma.DateTimeFilter | undefined {
+    if (!scheduledDateFrom && !scheduledDateTo) {
+      return undefined;
+    }
+
+    if (scheduledDateFrom) {
+      parseCalendarDateParts(scheduledDateFrom, 'scheduledDateFrom');
+    }
+    if (scheduledDateTo) {
+      parseCalendarDateParts(scheduledDateTo, 'scheduledDateTo');
+    }
+
+    if (scheduledDateFrom && scheduledDateTo && scheduledDateFrom > scheduledDateTo) {
+      throw new BadRequestException(
+        'scheduledDateFrom cannot be later than scheduledDateTo',
+      );
+    }
+
+    const filter: Prisma.DateTimeFilter = {};
+    if (scheduledDateFrom) {
+      filter.gte = localMidnightToUtc(
+        scheduledDateFrom,
+        this.appTimezone,
+        'scheduledDateFrom',
+      );
+    }
+    if (scheduledDateTo) {
+      const nextLocalDate = addCalendarDays(
+        scheduledDateTo,
+        1,
+        'scheduledDateTo',
+      );
+      filter.lt = localMidnightToUtc(
+        nextLocalDate,
+        this.appTimezone,
+        'scheduledDateTo',
+      );
+    }
+
+    return filter;
+  }
+
+  private buildListOrderBy(
+    sortBy: JobSortField,
+    sortOrder: SortOrder,
+  ): Prisma.JobOrderByWithRelationInput[] {
+    switch (sortBy) {
+      case 'customerName':
+        return [
+          { customerName: sortOrder },
+          { scheduledStartAt: 'asc' },
+          { id: 'asc' },
+        ];
+      case 'createdAt':
+        return [{ createdAt: sortOrder }, { id: 'asc' }];
+      case 'updatedAt':
+        return [{ updatedAt: sortOrder }, { id: 'asc' }];
+      case 'scheduledStartAt':
+      default:
+        return [
+          { scheduledStartAt: sortOrder },
+          { createdAt: sortOrder },
+          { id: 'asc' },
+        ];
+    }
   }
 
   async listMyJobs(
