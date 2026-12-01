@@ -13,6 +13,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import type { SafeUser } from '../auth/types/authenticated-user';
+import { JobEventService } from '../events/job-event.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   JOB_MUTATION_TX_OPTIONS,
@@ -36,6 +37,7 @@ export class JobsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly schedulingService: SchedulingService,
+    private readonly jobEventService: JobEventService,
   ) {}
 
   async create(
@@ -64,20 +66,18 @@ export class JobsService {
         include: JOB_RESPONSE_INCLUDE,
       });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: job.id,
-          actorId: actor.id,
-          eventType: JobEventType.JOB_CREATED,
-          newStatus: JobStatus.UNASSIGNED,
-          metadata: {
-            customerName: job.customerName,
-            siteAddress: job.siteAddress,
-            priority: job.priority,
-            scheduledStartAt: job.scheduledStartAt.toISOString(),
-            estimatedDurationMinutes: job.estimatedDurationMinutes,
-            scheduleVersion: job.scheduleVersion,
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: job.id,
+        actorId: actor.id,
+        eventType: JobEventType.JOB_CREATED,
+        newStatus: JobStatus.UNASSIGNED,
+        metadata: {
+          customerName: job.customerName,
+          siteAddress: job.siteAddress,
+          priority: job.priority,
+          scheduledStartAt: job.scheduledStartAt.toISOString(),
+          estimatedDurationMinutes: job.estimatedDurationMinutes,
+          scheduleVersion: job.scheduleVersion,
         },
       });
 
@@ -403,18 +403,16 @@ export class JobsService {
         include: JOB_RESPONSE_INCLUDE,
       });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: saved.id,
-          actorId: actor.id,
-          eventType: JobEventType.JOB_UPDATED,
-          metadata: {
-            changedFields,
-            changes: changes as Prisma.InputJsonValue,
-            scheduleChanged,
-            previousScheduleVersion: existing.scheduleVersion,
-            newScheduleVersion: nextScheduleVersion,
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: saved.id,
+        actorId: actor.id,
+        eventType: JobEventType.JOB_UPDATED,
+        metadata: {
+          changedFields,
+          changes: changes as Prisma.InputJsonValue,
+          scheduleChanged,
+          previousScheduleVersion: existing.scheduleVersion,
+          newScheduleVersion: nextScheduleVersion,
         },
       });
 
@@ -450,14 +448,12 @@ export class JobsService {
         include: JOB_RESPONSE_INCLUDE,
       });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: saved.id,
-          actorId: actor.id,
-          eventType: JobEventType.JOB_ARCHIVED,
-          metadata: {
-            archivedAt: archivedAt.toISOString(),
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: saved.id,
+        actorId: actor.id,
+        eventType: JobEventType.JOB_ARCHIVED,
+        metadata: {
+          archivedAt: archivedAt.toISOString(),
         },
       });
 
@@ -519,14 +515,12 @@ export class JobsService {
         include: JOB_RESPONSE_INCLUDE,
       });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: saved.id,
-          actorId: actor.id,
-          eventType: JobEventType.JOB_RESTORED,
-          metadata: {
-            previousArchivedAt: existing.archivedAt.toISOString(),
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: saved.id,
+        actorId: actor.id,
+        eventType: JobEventType.JOB_RESTORED,
+        metadata: {
+          previousArchivedAt: existing.archivedAt.toISOString(),
         },
       });
 

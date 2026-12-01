@@ -76,6 +76,7 @@ model Job {
   completedAt              DateTime?   @map("completed_at") @db.Timestamptz(6)
   archivedAt               DateTime?   @map("archived_at") @db.Timestamptz(6)
   scheduleVersion          Int         @default(1) @map("schedule_version")
+  lastEventSequence        Int         @default(0) @map("last_event_sequence")
   createdById              String      @map("created_by_id") @db.Uuid
   createdAt                DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -134,6 +135,7 @@ model PartUsage {
 model JobEvent {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   jobId          String       @map("job_id") @db.Uuid
+  eventSequence  Int          @map("event_sequence")
   actorId        String       @map("actor_id") @db.Uuid
   eventType      JobEventType @map("event_type")
   previousStatus JobStatus?   @map("previous_status")
@@ -144,6 +146,7 @@ model JobEvent {
   job   Job  @relation(fields: [jobId], references: [id], onDelete: Restrict)
   actor User @relation("JobEventActor", fields: [actorId], references: [id], onDelete: Restrict)
 
+  @@unique([jobId, eventSequence], map: "uq_job_events_job_sequence")
   @@index([jobId, createdAt, id])
   @@index([actorId, createdAt])
   @@index([eventType, createdAt])

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { JobEventType, JobStatus, UserRole } from '@prisma/client';
 import type { SafeUser } from '../auth/types/authenticated-user';
+import { JobEventService } from '../events/job-event.service';
 import type { JobResponseDto } from '../jobs/dto/job-response.dto';
 import {
   JOB_RESPONSE_INCLUDE,
@@ -25,6 +26,7 @@ export class AssignmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly schedulingService: SchedulingService,
+    private readonly jobEventService: JobEventService,
   ) {}
 
   async assign(
@@ -136,20 +138,18 @@ export class AssignmentsService {
             include: JOB_RESPONSE_INCLUDE,
           });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: job.id,
-          actorId: actor.id,
-          eventType: JobEventType.TECHNICIAN_ASSIGNED,
-          previousStatus: statusChanged ? JobStatus.UNASSIGNED : null,
-          newStatus: statusChanged ? nextStatus : null,
-          metadata: {
-            assignmentId: createdAssignment.id,
-            technicianId: targetTech.id,
-            technicianName: targetTech.name,
-            assignedAt: assignedAt.toISOString(),
-            statusChanged,
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: job.id,
+        actorId: actor.id,
+        eventType: JobEventType.TECHNICIAN_ASSIGNED,
+        previousStatus: statusChanged ? JobStatus.UNASSIGNED : null,
+        newStatus: statusChanged ? nextStatus : null,
+        metadata: {
+          assignmentId: createdAssignment.id,
+          technicianId: targetTech.id,
+          technicianName: targetTech.name,
+          assignedAt: assignedAt.toISOString(),
+          statusChanged,
         },
       });
 
@@ -270,21 +270,19 @@ export class AssignmentsService {
             include: JOB_RESPONSE_INCLUDE,
           });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: job.id,
-          actorId: actor.id,
-          eventType: JobEventType.TECHNICIAN_UNASSIGNED,
-          previousStatus: statusReverted ? JobStatus.ASSIGNED : null,
-          newStatus: statusReverted ? JobStatus.UNASSIGNED : null,
-          metadata: {
-            assignmentId: targetAssignment.id,
-            technicianId: targetAssignment.technician.id,
-            technicianName: targetAssignment.technician.name,
-            unassignedAt: unassignedAt.toISOString(),
-            remainingTechnicianCount: remainingCount,
-            statusChanged: statusReverted,
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: job.id,
+        actorId: actor.id,
+        eventType: JobEventType.TECHNICIAN_UNASSIGNED,
+        previousStatus: statusReverted ? JobStatus.ASSIGNED : null,
+        newStatus: statusReverted ? JobStatus.UNASSIGNED : null,
+        metadata: {
+          assignmentId: targetAssignment.id,
+          technicianId: targetAssignment.technician.id,
+          technicianName: targetAssignment.technician.name,
+          unassignedAt: unassignedAt.toISOString(),
+          remainingTechnicianCount: remainingCount,
+          statusChanged: statusReverted,
         },
       });
 
@@ -426,39 +424,35 @@ export class AssignmentsService {
         },
       });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: job.id,
-          actorId: actor.id,
-          eventType: JobEventType.TECHNICIAN_UNASSIGNED,
-          metadata: {
-            assignmentId: targetAssignment.id,
-            technicianId: targetAssignment.technician.id,
-            technicianName: targetAssignment.technician.name,
-            unassignedAt: unassignedAt.toISOString(),
-            reassignedToAssignmentId: createdAssignment.id,
-            reassignedToTechnicianId: replacementTech.id,
-            reassignedToTechnicianName: replacementTech.name,
-            reason: 'reassignment',
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: job.id,
+        actorId: actor.id,
+        eventType: JobEventType.TECHNICIAN_UNASSIGNED,
+        metadata: {
+          assignmentId: targetAssignment.id,
+          technicianId: targetAssignment.technician.id,
+          technicianName: targetAssignment.technician.name,
+          unassignedAt: unassignedAt.toISOString(),
+          reassignedToAssignmentId: createdAssignment.id,
+          reassignedToTechnicianId: replacementTech.id,
+          reassignedToTechnicianName: replacementTech.name,
+          reason: 'reassignment',
         },
       });
 
-      await tx.jobEvent.create({
-        data: {
-          jobId: job.id,
-          actorId: actor.id,
-          eventType: JobEventType.TECHNICIAN_ASSIGNED,
-          metadata: {
-            assignmentId: createdAssignment.id,
-            technicianId: replacementTech.id,
-            technicianName: replacementTech.name,
-            assignedAt: assignedAt.toISOString(),
-            reassignedFromAssignmentId: targetAssignment.id,
-            reassignedFromTechnicianId: targetAssignment.technician.id,
-            reassignedFromTechnicianName: targetAssignment.technician.name,
-            reason: 'reassignment',
-          },
+      await this.jobEventService.recordEvent(tx, {
+        jobId: job.id,
+        actorId: actor.id,
+        eventType: JobEventType.TECHNICIAN_ASSIGNED,
+        metadata: {
+          assignmentId: createdAssignment.id,
+          technicianId: replacementTech.id,
+          technicianName: replacementTech.name,
+          assignedAt: assignedAt.toISOString(),
+          reassignedFromAssignmentId: targetAssignment.id,
+          reassignedFromTechnicianId: targetAssignment.technician.id,
+          reassignedFromTechnicianName: targetAssignment.technician.name,
+          reason: 'reassignment',
         },
       });
 
