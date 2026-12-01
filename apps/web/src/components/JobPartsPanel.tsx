@@ -1,189 +1,129 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { PackagePlus } from 'lucide-react';
+import { toast } from 'sonner';
+import { NoPartsIllustration } from '@/components/illustrations/DispatchVisuals';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type {
-  ApiErrorBody,
-  JobRecord,
   PaginatedPartUsagesResponse,
   PartUsageRecord,
-  UserRole,
 } from '@/lib/types';
-import { extractErrorMessage } from './ConflictAlert';
 
 const PAGE_SIZE = 25;
-const DECIMAL_10_2_CLIENT_PATTERN = /^\d{1,10}(?:\.\d{1,2})?$/;
 
-function validateDecimalQuantityString(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return 'Quantity is required.';
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const raw = (payload as { message?: string | string[] }).message;
+    if (Array.isArray(raw)) return raw.join(', ');
+    if (typeof raw === 'string' && raw.trim()) return raw;
   }
-  if (!DECIMAL_10_2_CLIENT_PATTERN.test(trimmed)) {
-    return 'Quantity must be a positive decimal with up to 2 fractional digits (e.g. 2 or 1.50).';
-  }
-  const [intPart, fracPart = ''] = trimmed.split('.');
-  const isAllZero =
-    /^0+$/.test(intPart) && (fracPart === '' || /^0+$/.test(fracPart));
-  if (isAllZero) {
-    return 'Quantity must be greater than 0.';
-  }
-  if (intPart.replace(/^0+/, '').length > 8) {
-    return 'Quantity cannot exceed 99999999.99.';
-  }
-  return null;
-}
-
-function comparePartsChronological(
-  a: PartUsageRecord,
-  b: PartUsageRecord,
-): number {
-  const timeDiff =
-    new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-  if (timeDiff !== 0) {
-    return timeDiff;
-  }
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-}
-
-interface JobPartsPanelProps {
-  job: JobRecord;
-  role: UserRole;
-  currentUserId: string;
-  businessTimezone: string;
-  refreshTrigger: number;
-  onPartsTotalChange: (total: number) => void;
-  onPartRecorded: () => void;
+  return fallback;
 }
 
 export function JobPartsPanel({
-  job,
-  role,
-  currentUserId,
+  jobId,
   businessTimezone,
-  refreshTrigger,
-  onPartsTotalChange,
+  canRecordParts,
   onPartRecorded,
-}: JobPartsPanelProps) {
+  onTotalChange,
+}: {
+  jobId: string;
+  businessTimezone: string;
+  canRecordParts: boolean;
+  onPartRecorded: () => void;
+  onTotalChange?: (total: number) => void;
+}) {
   const [parts, setParts] = useState<PartUsageRecord[]>([]);
-  const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [loadOlderError, setLoadOlderError] = useState<string | null>(null);
 
   const [partName, setPartName] = useState('');
   const [quantity, setQuantity] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const isArchived = job.archivedAt !== null;
-  const isAssignedTech =
-    role === 'TECHNICIAN' &&
-    job.assignedTechnicians.some((tech) => tech.id === currentUserId);
-  const canRecordParts =
-    isAssignedTech &&
-    !isArchived &&
-    (job.status === 'ASSIGNED' ||
-      job.status === 'EN_ROUTE' ||
-      job.status === 'ON_SITE');
-
-  const fetchPartsPage = useCallback(
-    async (targetPage: number, append: boolean) => {
-      if (append) {
-        setIsLoadingMore(true);
-        setLoadMoreError(null);
-      } else {
-        setIsLoading(true);
+  const loadPage = useCallback(
+    async (targetPage: number, mode: 'replace' | 'append') => {
+      if (mode === 'replace') {
+        setIsInitialLoading(true);
         setLoadError(null);
-        setLoadMoreError(null);
+      } else {
+        setIsLoadingOlder(true);
+        setLoadOlderError(null);
       }
 
       try {
-        const response = await fetch(
-          `/api/jobs/${job.id}/parts?page=${targetPage}&pageSize=${PAGE_SIZE}`,
+        const res = await fetch(
+          `/api/jobs/${jobId}/parts?page=${targetPage}&pageSize=${PAGE_SIZE}`,
           { cache: 'no-store' },
         );
-        if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-          throw new Error(
-            extractErrorMessage(body, 'Failed to load recorded parts.'),
+        const payload = (await res.json().catch(() => null)) as unknown;
+        if (!res.ok) {
+          const msg = extractErrorMessage(
+            payload,
+            'Unable to load parts recorded for this job.',
           );
+          if (mode === 'replace') setLoadError(msg);
+          else setLoadOlderError(msg);
+          return;
         }
 
-        const payload = (await response.json()) as PaginatedPartUsagesResponse;
-        setPage(payload.meta.page);
-        setTotal(payload.meta.total);
-        setTotalPages(payload.meta.totalPages);
-        onPartsTotalChange(payload.meta.total);
-
-        setParts((prev) => {
-          const combined = append ? [...prev, ...payload.data] : payload.data;
-          const byId = new Map<string, PartUsageRecord>();
-          for (const item of combined) {
-            byId.set(item.id, item);
-          }
-          return Array.from(byId.values()).sort(comparePartsChronological);
-        });
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : 'Unable to load recorded parts.';
-        if (append) {
-          setLoadMoreError(message);
-        } else {
-          setLoadError(message);
-        }
+        const data = payload as PaginatedPartUsagesResponse;
+        setParts((prev) =>
+          mode === 'replace' ? data.data : [...prev, ...data.data],
+        );
+        setTotal(data.meta.total);
+        onTotalChange?.(data.meta.total);
+        setPage(data.meta.page);
+        setTotalPages(data.meta.totalPages);
+      } catch {
+        const msg = 'Network error while loading parts history.';
+        if (mode === 'replace') setLoadError(msg);
+        else setLoadOlderError(msg);
       } finally {
-        setIsLoading(false);
-        setIsLoadingMore(false);
+        setIsInitialLoading(false);
+        setIsLoadingOlder(false);
       }
     },
-    [job.id, onPartsTotalChange],
+    [jobId, onTotalChange],
   );
 
   useEffect(() => {
-    void fetchPartsPage(1, false);
-  }, [fetchPartsPage, refreshTrigger]);
+    void loadPage(1, 'replace');
+  }, [loadPage]);
 
-  const chronologicalParts = useMemo(
-    () => [...parts].sort(comparePartsChronological),
-    [parts],
-  );
-
-  const hasMore = page < totalPages;
-
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (isSubmitting || !canRecordParts) {
-      return;
-    }
+  const handleRecordPart = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setSubmitError(null);
 
     const trimmedName = partName.trim();
+    const trimmedQty = quantity.trim();
     if (!trimmedName) {
       setSubmitError('Part name is required.');
       return;
     }
-    if (trimmedName.length > 200) {
-      setSubmitError('Part name must be 200 characters or fewer.');
+    if (
+      !/^\d+(\.\d{1,2})?$/.test(trimmedQty) ||
+      Number(trimmedQty) < 0.01 ||
+      Number(trimmedQty) > 99999999.99
+    ) {
+      setSubmitError(
+        'Enter a valid quantity (up to 2 decimal places, minimum 0.01).',
+      );
       return;
     }
 
-    const trimmedQty = quantity.trim();
-    const qtyError = validateDecimalQuantityString(trimmedQty);
-    if (qtyError) {
-      setSubmitError(qtyError);
-      return;
-    }
-
-    setSubmitError(null);
     setIsSubmitting(true);
-
     try {
-      const response = await fetch(`/api/jobs/${job.id}/parts`, {
+      const response = await fetch(`/api/jobs/${jobId}/parts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -191,110 +131,106 @@ export function JobPartsPanel({
           quantity: trimmedQty,
         }),
       });
-
-      const body = (await response.json().catch(() => null)) as
-        | PartUsageRecord
-        | ApiErrorBody
-        | null;
-
+      const payload = (await response.json().catch(() => null)) as unknown;
       if (!response.ok) {
         setSubmitError(
-          extractErrorMessage(
-            body as ApiErrorBody | null,
-            'Failed to record part usage.',
-          ),
+          extractErrorMessage(payload, 'Unable to record part usage.'),
         );
         return;
       }
 
       setPartName('');
       setQuantity('');
-      await fetchPartsPage(1, false);
+      await loadPage(1, 'replace');
       onPartRecorded();
+      toast.success(`Recorded ${trimmedName} (×${trimmedQty}).`);
     } catch {
-      setSubmitError('Network error while recording part.');
+      setSubmitError('Network error while recording part usage.');
     } finally {
       setIsSubmitting(false);
     }
-  }
+  };
+
+  const hasOlder = page < totalPages;
+  const displayedParts = [...parts].reverse();
 
   return (
     <section
-      aria-labelledby="parts-heading"
-      className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+      aria-labelledby="parts-used-heading"
+      className="fsd-surface p-5 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2
-            id="parts-heading"
-            className="text-sm font-semibold uppercase tracking-wider text-slate-500"
+            id="parts-used-heading"
+            className="text-base font-bold text-[#0F172A]"
           >
             Parts Used ({total})
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Materials and replacement parts recorded on this service job
-            {total > 0
-              ? ` · Showing ${chronologicalParts.length} of ${total}`
-              : ''}
-            .
+          <p className="mt-0.5 text-xs text-[#64748B]">
+            Materials and replacement parts logged on this job · Showing{' '}
+            {parts.length} of {total}.
           </p>
         </div>
+
+        {hasOlder ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={isLoadingOlder}
+            onClick={() => void loadPage(page + 1, 'append')}
+          >
+            {isLoadingOlder ? 'Loading…' : 'Load older parts'}
+          </Button>
+        ) : null}
       </div>
 
-      {isLoading ? (
-        <p className="text-sm text-slate-500">Loading recorded parts...</p>
-      ) : loadError ? (
+      {loadOlderError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#B91C1C]"
         >
-          <span>{loadError}</span>
-          <button
-            type="button"
-            onClick={() => void fetchPartsPage(1, false)}
-            className="rounded-md border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+          <span>{loadOlderError}</span>
+          <Button
+            variant="dangerOutline"
+            size="xs"
+            onClick={() => void loadPage(page + 1, 'append')}
+            className="bg-white"
           >
             Retry
-          </button>
+          </Button>
         </div>
-      ) : chronologicalParts.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm text-slate-600">
-          No parts recorded yet. At least one part used must be recorded before
-          this job can be marked Completed.
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {hasMore ? (
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={isLoadingMore}
-                onClick={() => void fetchPartsPage(page + 1, true)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                {isLoadingMore ? 'Loading older parts...' : 'Load older parts'}
-              </button>
-              {loadMoreError ? (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-                >
-                  <span>{loadMoreError}</span>
-                  <button
-                    type="button"
-                    onClick={() => void fetchPartsPage(page + 1, true)}
-                    className="rounded border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-800 hover:bg-rose-100"
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+      ) : null}
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+      <div className="mt-4">
+        {isInitialLoading ? (
+          <div className="h-24 animate-pulse rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]" />
+        ) : loadError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#B91C1C]"
+          >
+            <p className="font-medium">{loadError}</p>
+            <Button
+              variant="dangerOutline"
+              size="xs"
+              onClick={() => void loadPage(1, 'replace')}
+              className="mt-2 bg-white"
+            >
+              Retry
+            </Button>
+          </div>
+        ) : displayedParts.length === 0 ? (
+          <div className="flex flex-col items-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center">
+            <NoPartsIllustration />
+            <p className="mt-2 text-xs font-semibold text-[#475569]">
+              No parts recorded on this job yet.
+            </p>
+          </div>
+        ) : (
+          <div className="lg:overflow-hidden lg:rounded-xl lg:border lg:border-[#DCE2EA]">
+            <table className="block w-full text-sm lg:table lg:divide-y lg:divide-[#E2E8F0]">
+              <thead className="hidden bg-[#F8FAFC] text-left text-xs font-semibold uppercase tracking-wider text-[#475569] lg:table-header-group">
                 <tr>
                   <th className="px-4 py-2.5">Part Name</th>
                   <th className="px-4 py-2.5">Quantity</th>
@@ -304,19 +240,22 @@ export function JobPartsPanel({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {chronologicalParts.map((part) => (
-                  <tr key={part.id}>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">
+              <tbody className="block space-y-2 lg:table-row-group lg:space-y-0 lg:divide-y lg:divide-[#E2E8F0] lg:bg-white">
+                {displayedParts.map((part) => (
+                  <tr
+                    key={part.id}
+                    className="block rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 lg:table-row lg:rounded-none lg:border-0 lg:bg-white lg:p-0"
+                  >
+                    <td className="block font-semibold text-[#0F172A] lg:table-cell lg:px-4 lg:py-2.5">
                       {part.partName}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-slate-700">
+                    <td className="tabular-nums mt-1 inline-block rounded border border-[#DCE2EA] bg-white px-2 py-0.5 font-mono text-xs font-semibold text-[#0F172A] lg:mt-0 lg:table-cell lg:rounded-none lg:border-0 lg:bg-transparent lg:px-4 lg:py-2.5">
                       {part.quantity}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-slate-700">
+                    <td className="mt-1 block text-xs text-[#475569] lg:mt-0 lg:table-cell lg:px-4 lg:py-2.5">
                       {part.recordedBy.name}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-slate-600">
+                    <td className="tabular-nums block text-xs text-[#64748B] lg:table-cell lg:px-4 lg:py-2.5">
                       {formatDateTimeInBusinessTz(
                         part.createdAt,
                         businessTimezone,
@@ -327,74 +266,75 @@ export function JobPartsPanel({
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {canRecordParts ? (
         <form
-          onSubmit={handleSubmit}
-          className="space-y-3 border-t border-slate-100 pt-4"
+          onSubmit={handleRecordPart}
+          className="mt-5 space-y-3 border-t border-[#E2E8F0] pt-4"
         >
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#475569]">
             Record Part Used
-          </h3>
-
-          {submitError ? (
-            <p
-              role="alert"
-              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800"
-            >
-              {submitError}
-            </p>
-          ) : null}
-
-          <div className="grid gap-3 sm:grid-cols-[1fr_140px_auto] sm:items-end">
-            <div>
+          </p>
+          <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+            <div className="sm:col-span-6">
               <label
                 htmlFor="part-name"
-                className="block text-xs font-medium text-slate-700"
+                className="block text-xs font-semibold text-[#334155]"
               >
                 Part Name
               </label>
-              <input
+              <Input
                 id="part-name"
                 type="text"
-                maxLength={200}
+                maxLength={120}
                 value={partName}
                 onChange={(e) => setPartName(e.target.value)}
+                placeholder="e.g. Compressor Relay…"
                 disabled={isSubmitting}
-                placeholder="e.g. Compressor Relay"
-                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                className="mt-1"
               />
             </div>
 
-            <div>
+            <div className="sm:col-span-3">
               <label
                 htmlFor="part-quantity"
-                className="block text-xs font-medium text-slate-700"
+                className="block text-xs font-semibold text-[#334155]"
               >
                 Quantity
               </label>
-              <input
+              <Input
                 id="part-quantity"
                 type="text"
                 inputMode="decimal"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
+                placeholder="e.g. 2 or 1.50…"
                 disabled={isSubmitting}
-                placeholder="e.g. 2 or 1.50"
-                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                className="mt-1 font-mono"
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isSubmitting ? 'Recording...' : 'Record Part'}
-            </button>
+            <div className="sm:col-span-3">
+              <Button
+                type="submit"
+                variant="dark"
+                size="md"
+                disabled={isSubmitting}
+                className="w-full"
+              >
+                <PackagePlus className="h-4 w-4" aria-hidden="true" />
+                <span>{isSubmitting ? 'Saving…' : 'Record Part'}</span>
+              </Button>
+            </div>
           </div>
+
+          {submitError ? (
+            <p role="alert" className="text-xs font-semibold text-[#B91C1C]">
+              {submitError}
+            </p>
+          ) : null}
         </form>
       ) : null}
     </section>

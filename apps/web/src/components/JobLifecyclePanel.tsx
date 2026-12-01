@@ -1,340 +1,375 @@
 'use client';
 
 import { useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  CircleDashed,
+  Info,
+  Truck,
+  UserCheck,
+  Wrench,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  ConflictAlert,
+  extractConflictDetails,
+} from '@/components/ConflictAlert';
+import { StatusBadge } from '@/components/JobBadges';
+import { Button } from '@/components/ui/Button';
+import { Textarea } from '@/components/ui/Input';
+import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
-import type { ApiErrorBody, JobRecord, JobStatus, UserRole } from '@/lib/types';
-import { extractErrorMessage } from './ConflictAlert';
-import { StatusBadge } from './JobBadges';
+import type {
+  JobRecord,
+  JobStatus,
+  ScheduleConflictDetail,
+} from '@/lib/types';
+import { cn } from '@/lib/utils';
 
-const LIFECYCLE_STEPS: Array<{ status: JobStatus; label: string }> = [
-  { status: 'UNASSIGNED', label: 'Unassigned' },
-  { status: 'ASSIGNED', label: 'Assigned' },
-  { status: 'EN_ROUTE', label: 'En Route' },
-  { status: 'ON_SITE', label: 'On Site' },
-  { status: 'COMPLETED', label: 'Completed' },
+const LIFECYCLE_STEPS: Array<{
+  status: JobStatus;
+  label: string;
+  Icon: typeof CircleDashed;
+}> = [
+  { status: 'UNASSIGNED', label: 'Unassigned', Icon: CircleDashed },
+  { status: 'ASSIGNED', label: 'Assigned', Icon: UserCheck },
+  { status: 'EN_ROUTE', label: 'En Route', Icon: Truck },
+  { status: 'ON_SITE', label: 'On Site', Icon: Wrench },
+  { status: 'COMPLETED', label: 'Completed', Icon: CheckCircle2 },
 ];
-
-interface JobLifecyclePanelProps {
-  job: JobRecord;
-  role: UserRole;
-  currentUserId: string;
-  businessTimezone: string;
-  partsCount: number;
-  onJobUpdated: (updated: JobRecord) => void;
-  onRefreshRequested: () => Promise<void>;
-}
 
 export function JobLifecyclePanel({
   job,
-  role,
-  currentUserId,
   businessTimezone,
+  currentUserId,
+  isTechnician,
   partsCount,
   onJobUpdated,
-  onRefreshRequested,
-}: JobLifecyclePanelProps) {
+  onRefreshJob,
+  onLifecycleSuccess,
+}: {
+  job: JobRecord;
+  businessTimezone: string;
+  currentUserId: string;
+  isTechnician: boolean;
+  partsCount: number;
+  onJobUpdated: (updatedJob: JobRecord) => void;
+  onRefreshJob: () => Promise<void>;
+  onLifecycleSuccess: () => void;
+}) {
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [showCompleteForm, setShowCompleteForm] = useState(false);
   const [completionNote, setCompletionNote] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [errorState, setErrorState] = useState<{
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [errorData, setErrorData] = useState<{
     message: string;
-    isConflict: boolean;
+    conflicts: ScheduleConflictDetail[];
   } | null>(null);
 
   const isArchived = job.archivedAt !== null;
-  const isAssignedTech =
-    role === 'TECHNICIAN' &&
-    job.assignedTechnicians.some((tech) => tech.id === currentUserId);
-  const canAdvance =
-    isAssignedTech &&
-    !isArchived &&
-    (job.status === 'ASSIGNED' ||
-      job.status === 'EN_ROUTE' ||
-      job.status === 'ON_SITE');
+  const isCompleted = job.status === 'COMPLETED';
+  const isAssignedToCurrentTechnician =
+    isTechnician && job.assignedTechnicians.some((t) => t.id === currentUserId);
+  const canTechnicianAct =
+    isAssignedToCurrentTechnician && !isArchived && !isCompleted;
 
-  const currentStepIndex = LIFECYCLE_STEPS.findIndex(
-    (step) => step.status === job.status,
+  const currentIndex = LIFECYCLE_STEPS.findIndex(
+    (s) => s.status === job.status,
   );
 
-  async function submitTransition(
-    targetStatus: 'EN_ROUTE' | 'ON_SITE' | 'COMPLETED',
-    note?: string,
-  ) {
-    if (isSubmitting || !canAdvance) {
-      return;
-    }
-
-    setErrorState(null);
-    setIsSubmitting(true);
-
-    try {
-      const payload: Record<string, unknown> = {
-        status: targetStatus,
-        expectedUpdatedAt: job.updatedAt,
-      };
-      if (targetStatus === 'COMPLETED') {
-        payload.completionNote = note ?? '';
-      }
-
-      const response = await fetch(`/api/jobs/${job.id}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const body = (await response.json().catch(() => null)) as
-        | JobRecord
-        | ApiErrorBody
-        | null;
-
-      if (!response.ok) {
-        setErrorState({
-          message: extractErrorMessage(
-            body as ApiErrorBody | null,
-            'Failed to update job status.',
-          ),
-          isConflict: response.status === 409,
-        });
-        return;
-      }
-
-      const updated = body as JobRecord;
-      setShowCompleteForm(false);
-      setCompletionNote('');
-      onJobUpdated(updated);
-    } catch {
-      setErrorState({
-        message: 'Network error while updating job status.',
-        isConflict: false,
-      });
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
-  async function handleRefreshClick() {
+  const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await onRefreshRequested();
-      setErrorState(null);
-      setShowCompleteForm(false);
+      await onRefreshJob();
+      setErrorData(null);
+      setValidationError(null);
     } finally {
       setIsRefreshing(false);
     }
-  }
+  };
 
-  function handleCompletionSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const performTransition = async (
+    targetStatus: 'EN_ROUTE' | 'ON_SITE' | 'COMPLETED',
+    note?: string,
+  ) => {
+    setErrorData(null);
+    setValidationError(null);
+    setIsUpdating(true);
+
+    try {
+      const response = await fetch(`/api/jobs/${job.id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: targetStatus,
+          expectedUpdatedAt: job.updatedAt,
+          ...(targetStatus === 'COMPLETED' ? { completionNote: note } : {}),
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as unknown;
+
+      if (!response.ok) {
+        setErrorData(extractConflictDetails(payload));
+        return;
+      }
+
+      const updated = payload as JobRecord;
+      onJobUpdated(updated);
+      setShowCompleteForm(false);
+      setCompletionNote('');
+      onLifecycleSuccess();
+      notifyLateAlertsChanged();
+      toast.success(
+        targetStatus === 'COMPLETED'
+          ? 'Job marked completed.'
+          : `Status updated to ${
+              LIFECYCLE_STEPS.find((s) => s.status === targetStatus)?.label ??
+              targetStatus
+            }.`,
+      );
+    } catch {
+      setErrorData({
+        message: 'Network error while updating job status.',
+        conflicts: [],
+      });
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleCompleteSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
     const trimmed = completionNote.trim();
     if (!trimmed) {
-      setErrorState({
-        message: 'Completion note is required to complete the job.',
-        isConflict: false,
-      });
+      setValidationError(
+        'Please provide a completion note summarizing the work performed.',
+      );
       return;
     }
-    void submitTransition('COMPLETED', trimmed);
-  }
+    await performTransition('COMPLETED', trimmed);
+  };
 
   return (
     <section
-      aria-labelledby="lifecycle-heading"
-      className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+      aria-labelledby="job-lifecycle-heading"
+      className="fsd-surface p-5 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2
-            id="lifecycle-heading"
-            className="text-sm font-semibold uppercase tracking-wider text-slate-500"
+            id="job-lifecycle-heading"
+            className="text-base font-bold text-[#0F172A]"
           >
             Job Lifecycle
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Forward-only execution status across dispatch and field completion.
+          <p className="mt-0.5 text-xs text-[#64748B]">
+            Forward-only dispatch and field completion progress
           </p>
         </div>
         <StatusBadge status={job.status} />
       </div>
 
-      {/* 5-step progress indicator */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      {/* 5-stage progress stepper */}
+      <ol
+        aria-label="Lifecycle stages"
+        className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5"
+      >
         {LIFECYCLE_STEPS.map((step, index) => {
-          const isCompleted =
-            job.status === 'COMPLETED' || index < currentStepIndex;
-          const isCurrent =
-            job.status !== 'COMPLETED' && index === currentStepIndex;
+          const isCurrent = step.status === job.status;
+          const isReached =
+            isCompleted || (currentIndex >= 0 && index < currentIndex);
+          const Icon = step.Icon;
 
           return (
-            <div
+            <li
               key={step.status}
-              className={`rounded-lg border px-3 py-2 text-xs ${
+              className={cn(
+                'flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors',
                 isCurrent
-                  ? 'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500/30'
-                  : isCompleted
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-slate-200 bg-slate-50 text-slate-500'
-              }`}
+                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1E40AF] ring-1 ring-[#BFDBFE]'
+                  : isReached
+                    ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
+                    : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]',
+              )}
             >
-              <div className="flex items-center justify-between gap-1 font-semibold">
-                <span>{step.label}</span>
-                <span aria-hidden="true">
-                  {isCompleted ? '✓' : isCurrent ? '●' : String(index + 1)}
-                </span>
-              </div>
-            </div>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{step.label}</span>
+              </span>
+              <span className="shrink-0 font-mono text-[11px]" aria-hidden="true">
+                {isReached ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : isCurrent ? (
+                  '●'
+                ) : (
+                  index + 1
+                )}
+              </span>
+            </li>
           );
         })}
-      </div>
+      </ol>
 
-      {job.status === 'COMPLETED' ? (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 text-sm text-emerald-950">
+      {errorData ? (
+        <div className="mt-4">
+          <ConflictAlert
+            title="Lifecycle Update Rejected"
+            errorData={errorData}
+            businessTimezone={businessTimezone}
+            onRefreshJob={() => void handleRefresh()}
+            isRefreshing={isRefreshing}
+          />
+        </div>
+      ) : null}
+
+      {isCompleted ? (
+        <div className="mt-4 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] p-4 text-sm text-[#14532D]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold">Job Completed</span>
+            <span className="inline-flex items-center gap-1.5 font-bold">
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Job Completed</span>
+            </span>
             {job.completedAt ? (
-              <span className="text-xs text-emerald-800">
+              <span className="tabular-nums text-xs text-[#15803D]">
                 Completed{' '}
                 {formatDateTimeInBusinessTz(job.completedAt, businessTimezone)}
               </span>
             ) : null}
           </div>
           {job.completionNote ? (
-            <p className="mt-2 whitespace-pre-wrap text-sm text-emerald-900">
+            <p className="mt-2 whitespace-pre-wrap break-words text-sm text-[#14532D]">
               {job.completionNote}
             </p>
           ) : null}
         </div>
       ) : null}
 
-      {errorState ? (
-        <div
-          role="alert"
-          className="space-y-2 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="font-semibold text-rose-950">
-                {errorState.isConflict
-                  ? 'Lifecycle Update Rejected'
-                  : 'Status Update Error'}
-              </p>
-              <p className="mt-0.5 text-rose-800">{errorState.message}</p>
-            </div>
-            {errorState.isConflict ? (
-              <button
-                type="button"
-                disabled={isRefreshing}
-                onClick={() => void handleRefreshClick()}
-                className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-900 hover:bg-rose-100 disabled:opacity-50"
-              >
-                {isRefreshing ? 'Refreshing...' : 'Refresh job'}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {canAdvance ? (
-        <div className="border-t border-slate-100 pt-4">
+      {canTechnicianAct ? (
+        <div className="mt-4 border-t border-[#E2E8F0] pt-4">
           {job.status === 'ASSIGNED' ? (
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={() => void submitTransition('EN_ROUTE')}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isSubmitting ? 'Updating...' : 'Start Travel'}
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[#475569]">
+                Ready to begin travel to the service site?
+              </p>
+              <Button
+                variant="primary"
+                size="md"
+                disabled={isUpdating}
+                onClick={() => void performTransition('EN_ROUTE')}
+              >
+                <Truck className="h-4 w-4" aria-hidden="true" />
+                <span>{isUpdating ? 'Updating…' : 'Start Travel'}</span>
+              </Button>
+            </div>
           ) : null}
 
           {job.status === 'EN_ROUTE' ? (
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={() => void submitTransition('ON_SITE')}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isSubmitting ? 'Updating...' : 'Mark On Site'}
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[#475569]">
+                Arrived at customer location and starting inspection?
+              </p>
+              <Button
+                variant="dark"
+                size="md"
+                disabled={isUpdating}
+                onClick={() => void performTransition('ON_SITE')}
+              >
+                <Wrench className="h-4 w-4" aria-hidden="true" />
+                <span>{isUpdating ? 'Updating…' : 'Mark On Site'}</span>
+              </Button>
+            </div>
           ) : null}
 
           {job.status === 'ON_SITE' ? (
-            !showCompleteForm ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => {
-                    setErrorState(null);
-                    setShowCompleteForm(true);
-                  }}
-                  className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Complete Job
-                </button>
-                {partsCount === 0 ? (
-                  <p className="text-xs text-amber-800">
-                    Record at least one part used below before completing.
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <form
-                onSubmit={handleCompletionSubmit}
-                className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="completion-note"
-                    className="text-sm font-semibold text-slate-900"
-                  >
-                    Completion Note
-                  </label>
-                  <span className="text-xs text-slate-500">
-                    {completionNote.length}/4000
-                  </span>
-                </div>
-
-                {partsCount === 0 ? (
-                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    No parts have been recorded for this job yet. Completion
-                    requires at least one recorded part.
-                  </p>
-                ) : null}
-
-                <textarea
-                  id="completion-note"
-                  rows={3}
-                  maxLength={4000}
-                  value={completionNote}
-                  onChange={(e) => setCompletionNote(e.target.value)}
-                  disabled={isSubmitting}
-                  placeholder="Describe the repair or verification performed before closing the job..."
-                  className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                />
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isSubmitting ? 'Completing...' : 'Confirm Completion'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
+            <div className="space-y-3">
+              {!showCompleteForm ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2 text-xs text-[#475569]">
+                    <Info
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F766E]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Record at least one part used below before completing this
+                      visit ({partsCount} recorded so far).
+                    </span>
+                  </div>
+                  <Button
+                    variant="success"
+                    size="md"
+                    disabled={isUpdating}
                     onClick={() => {
-                      setShowCompleteForm(false);
-                      setErrorState(null);
+                      setShowCompleteForm(true);
+                      setErrorData(null);
+                      setValidationError(null);
                     }}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                   >
-                    Cancel
-                  </button>
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Complete Job</span>
+                  </Button>
                 </div>
-              </form>
-            )
+              ) : (
+                <form
+                  onSubmit={handleCompleteSubmit}
+                  className="space-y-3 rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] p-4"
+                >
+                  <div>
+                    <label
+                      htmlFor="completion-note"
+                      className="block text-xs font-semibold text-[#334155]"
+                    >
+                      Completion Note
+                    </label>
+                    <Textarea
+                      id="completion-note"
+                      rows={3}
+                      maxLength={2000}
+                      value={completionNote}
+                      onChange={(e) => setCompletionNote(e.target.value)}
+                      placeholder="Summarize repairs, tests verified, and handover notes…"
+                      disabled={isUpdating}
+                      className="mt-1.5"
+                    />
+                  </div>
+
+                  {validationError ? (
+                    <p
+                      role="alert"
+                      className="text-xs font-semibold text-[#B91C1C]"
+                    >
+                      {validationError}
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={isUpdating}
+                      onClick={() => {
+                        setShowCompleteForm(false);
+                        setValidationError(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="success"
+                      size="sm"
+                      disabled={isUpdating}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {isUpdating ? 'Completing…' : 'Confirm Completion'}
+                      </span>
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </div>
           ) : null}
         </div>
       ) : null}

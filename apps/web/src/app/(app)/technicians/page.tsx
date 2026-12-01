@@ -1,10 +1,19 @@
+import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { ArrowRight, CheckCircle2, Mail, Users } from 'lucide-react';
 import { getCurrentUser } from '@/lib/auth-server';
-import { forwardJsonToBackend } from '@/lib/bff';
+import { AUTH_COOKIE_NAME } from '@/lib/bff';
+import { getBackendApiUrl } from '@/lib/server-env';
 import type { ActiveTechnicianSummary } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
+}
 
 export default async function TechniciansPage() {
   const user = await getCurrentUser();
@@ -15,78 +24,122 @@ export default async function TechniciansPage() {
     redirect('/my-jobs');
   }
 
-  const result = await forwardJsonToBackend({
-    path: '/technicians',
-    method: 'GET',
-    requireAuth: true,
-  });
+  const token = (await cookies()).get(AUTH_COOKIE_NAME)?.value;
+  let technicians: ActiveTechnicianSummary[] = [];
+  let loadError: string | null = null;
 
-  const technicians = result.ok
-    ? (result.data as ActiveTechnicianSummary[])
-    : null;
+  try {
+    const response = await fetch(`${getBackendApiUrl()}/technicians`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      cache: 'no-store',
+    });
+
+    if (!response.ok) {
+      loadError = 'Unable to load technicians directory.';
+    } else {
+      technicians = (await response.json()) as ActiveTechnicianSummary[];
+    }
+  } catch {
+    loadError = 'Network error while loading technicians directory.';
+  }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Active Technicians
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Active field technicians eligible for job assignment. Assign or
-            reassign technicians directly from the dispatch queue or job details.
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+              Active Technicians
+            </h1>
+            {!loadError ? (
+              <span className="tabular-nums inline-flex items-center gap-1 rounded-md border border-[#DCE2EA] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#475569]">
+                <Users
+                  className="h-3.5 w-3.5 text-[#1D4ED8]"
+                  aria-hidden="true"
+                />
+                {technicians.length} eligible
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-1 text-sm text-[#475569]">
+            Active field technicians eligible for job assignment. Manage crew
+            slots from the dispatch queue or individual jobs.
           </p>
         </div>
 
         <Link
           href="/jobs"
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-800"
+          className="fsd-interactive-btn inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#0E1726] px-4 text-sm font-semibold text-white hover:bg-[#18263D]"
         >
-          Manage Job Assignments
+          <span>Manage Job Assignments</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </div>
 
-      {!technicians ? (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800">
-          Unable to load active technicians.
+      {loadError ? (
+        <div
+          role="alert"
+          className="fsd-surface border-[#FECACA] bg-[#FEF2F2] p-6 text-sm text-[#B91C1C]"
+        >
+          {loadError}
         </div>
       ) : technicians.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-base font-semibold text-slate-800">
+        <div className="fsd-surface p-10 text-center">
+          <p className="text-base font-bold text-[#0F172A]">
             No active technicians found
           </p>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-[#64748B]">
             Active technician accounts will appear here once provisioned.
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Name</th>
-                  <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Account Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {technicians.map((tech) => (
-                  <tr key={tech.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-900">
-                      {tech.name}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{tech.email}</td>
-                    <td className="px-4 py-3">
-                      <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                        {tech.isActive ? 'Active' : 'Inactive'}
+        <div className="md:overflow-hidden md:rounded-2xl md:border md:border-[#DCE2EA] md:bg-white">
+          <table className="block w-full text-sm md:table md:divide-y md:divide-[#E2E8F0]">
+            <thead className="hidden bg-[#F8FAFC] text-left text-xs font-semibold uppercase tracking-wider text-[#475569] md:table-header-group">
+              <tr>
+                <th className="px-5 py-3.5">Name</th>
+                <th className="px-5 py-3.5">Email</th>
+                <th className="px-5 py-3.5">Account Status</th>
+              </tr>
+            </thead>
+            <tbody className="block space-y-3 md:table-row-group md:space-y-0 md:divide-y md:divide-[#E2E8F0]">
+              {technicians.map((tech) => (
+                <tr
+                  key={tech.id}
+                  className="block rounded-2xl border border-[#DCE2EA] bg-white p-4 transition-colors md:table-row md:rounded-none md:border-0 md:p-0 md:hover:bg-[#F8FAFC]"
+                >
+                  <td className="block font-semibold text-[#0F172A] md:table-cell md:px-5 md:py-3.5">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0E1726] text-[11px] font-bold text-white">
+                        {initials(tech.name)}
                       </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      <span>{tech.name}</span>
+                    </div>
+                  </td>
+                  <td className="mt-1.5 flex items-center gap-1.5 break-all text-xs text-[#475569] md:mt-0 md:table-cell md:px-5 md:py-3.5 md:text-sm">
+                    <Mail
+                      className="h-3.5 w-3.5 shrink-0 text-[#64748B] md:hidden"
+                      aria-hidden="true"
+                    />
+                    <span>{tech.email}</span>
+                  </td>
+                  <td className="mt-2.5 block md:mt-0 md:table-cell md:px-5 md:py-3.5">
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-0.5 text-xs font-semibold text-[#15803D]">
+                      <CheckCircle2
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      {tech.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>

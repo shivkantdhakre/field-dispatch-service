@@ -1,152 +1,192 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { ArrowRight, CalendarClock, MapPin } from 'lucide-react';
+import { NoJobsIllustration } from '@/components/illustrations/DispatchVisuals';
+import {
+  PriorityBadge,
+  StatusBadge,
+  shortJobRef,
+} from '@/components/JobBadges';
+import { Button } from '@/components/ui/Button';
 import { formatScheduledWindow } from '@/lib/datetime';
-import type { PaginatedJobsResponse } from '@/lib/types';
-import { PriorityBadge, StatusBadge, shortJobRef } from './JobBadges';
-
-interface TechnicianDashboardClientProps {
-  userName: string;
-  businessTimezone: string;
-}
+import type { JobRecord, PaginatedJobsResponse } from '@/lib/types';
 
 export function TechnicianDashboardClient({
   userName,
   businessTimezone,
-}: TechnicianDashboardClientProps) {
-  const [jobsData, setJobsData] = useState<PaginatedJobsResponse | null>(null);
+}: {
+  userName: string;
+  businessTimezone: string;
+}) {
+  const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [total, setTotal] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const loadMyAssignedJobs = useCallback(async () => {
+  const loadMyJobs = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
-
     try {
       const response = await fetch('/api/my-jobs?page=1&pageSize=5', {
+        method: 'GET',
         cache: 'no-store',
       });
+      const payload = (await response.json().catch(() => null)) as
+        | PaginatedJobsResponse
+        | { message?: string }
+        | null;
 
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          message?: string;
-        } | null;
-        throw new Error(body?.message || 'Failed to load your assigned jobs');
+        const msg =
+          payload && 'message' in payload && typeof payload.message === 'string'
+            ? payload.message
+            : 'Unable to load your assigned jobs.';
+        setErrorMessage(msg);
+        return;
       }
 
-      const data = (await response.json()) as PaginatedJobsResponse;
-      setJobsData(data);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load your assigned jobs',
-      );
+      const list = payload as PaginatedJobsResponse;
+      setJobs(list.data);
+      setTotal(list.meta.total);
+    } catch {
+      setErrorMessage('Network error while loading your assigned jobs.');
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadMyAssignedJobs();
-  }, [loadMyAssignedJobs]);
-
-  const totalAssigned = jobsData?.meta.total ?? 0;
-  const jobs = jobsData?.data ?? [];
+    void loadMyJobs();
+  }, [loadMyJobs]);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
             Field Workspace
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Signed in as <span className="font-medium">{userName}</span> · Your
-            assigned active service schedule ({businessTimezone}).
+          <p className="mt-1 text-sm text-[#475569]">
+            Signed in as{' '}
+            <strong className="font-semibold text-[#0F172A]">{userName}</strong>{' '}
+            · Assigned schedule ({businessTimezone})
           </p>
         </div>
         <Link
           href="/my-jobs"
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          className="fsd-interactive-btn inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#0E1726] px-4 text-sm font-semibold text-white hover:bg-[#18263D]"
         >
-          View My Jobs
+          <span>View My Jobs</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-900">
+      <section
+        aria-labelledby="my-active-jobs-heading"
+        className="fsd-surface p-5 sm:p-6"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2
+            id="my-active-jobs-heading"
+            className="text-base font-bold text-[#0F172A]"
+          >
             My Active Assigned Jobs
           </h2>
-          {!isLoading && !errorMessage ? (
-            <span className="rounded-md bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
-              {totalAssigned} active assigned
-            </span>
-          ) : null}
+          <span className="tabular-nums rounded-md border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-0.5 text-xs font-semibold text-[#15803D]">
+            {total} active assigned
+          </span>
         </div>
 
         {isLoading ? (
-          <p className="mt-4 text-sm text-slate-500">
-            Loading your assigned jobs...
-          </p>
+          <div className="mt-4 space-y-3 animate-pulse">
+            {[1, 2].map((n) => (
+              <div
+                key={n}
+                className="h-20 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]"
+              />
+            ))}
+          </div>
         ) : errorMessage ? (
           <div
             role="alert"
-            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+            className="mt-4 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#B91C1C]"
           >
-            <p className="font-medium">{errorMessage}</p>
-            <button
-              type="button"
-              onClick={() => void loadMyAssignedJobs()}
-              className="mt-2 rounded border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+            <p className="font-semibold">{errorMessage}</p>
+            <Button
+              variant="dangerOutline"
+              size="xs"
+              onClick={() => void loadMyJobs()}
+              className="mt-2.5 bg-white"
             >
               Retry
-            </button>
+            </Button>
           </div>
         ) : jobs.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-500">
-            You do not have any active jobs assigned right now.
-          </p>
+          <div className="mt-4 flex flex-col items-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-8 text-center">
+            <NoJobsIllustration />
+            <p className="mt-3 text-sm font-bold text-[#0F172A]">
+              No active jobs assigned right now
+            </p>
+            <p className="mt-1 max-w-sm text-xs text-[#64748B]">
+              When a dispatcher assigns a service visit to your schedule, it
+              will appear here with timing and site instructions.
+            </p>
+          </div>
         ) : (
-          <ul className="mt-4 divide-y divide-slate-100">
+          <ul className="mt-4 space-y-3">
             {jobs.map((job) => (
               <li
                 key={job.id}
-                className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 transition-colors hover:border-[#CBD5E1] sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-slate-500">
+                    <span className="font-mono text-xs font-semibold text-[#475569]">
                       {shortJobRef(job.id)}
                     </span>
                     <PriorityBadge priority={job.priority} />
                     <StatusBadge status={job.status} />
                   </div>
-                  <p className="font-medium text-slate-900">
+                  <p className="text-sm font-bold text-[#0F172A]">
                     {job.customerName}
                   </p>
-                  <p className="truncate text-xs text-slate-500">
-                    {job.siteAddress} ·{' '}
-                    {formatScheduledWindow(
-                      job.scheduledStartAt,
-                      job.estimatedDurationMinutes,
-                      businessTimezone,
-                    )}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#475569]">
+                    <span className="inline-flex min-w-0 items-center gap-1">
+                      <MapPin
+                        className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{job.siteAddress}</span>
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+                      <CalendarClock
+                        className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {formatScheduledWindow(
+                          job.scheduledStartAt,
+                          job.estimatedDurationMinutes,
+                          businessTimezone,
+                        )}
+                      </span>
+                    </span>
+                  </div>
                 </div>
                 <Link
                   href={`/jobs/${job.id}`}
-                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  className="fsd-interactive-btn inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
                 >
-                  Open Job
+                  <span>Open Job</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </section>
     </div>
   );
 }

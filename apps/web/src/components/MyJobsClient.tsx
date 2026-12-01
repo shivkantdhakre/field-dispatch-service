@@ -1,183 +1,230 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { formatScheduledWindow } from '@/lib/datetime';
+import Link from 'next/link';
+import { RefreshCw } from 'lucide-react';
+import { NoJobsIllustration } from '@/components/illustrations/DispatchVisuals';
+import {
+  PriorityBadge,
+  StatusBadge,
+  shortJobRef,
+} from '@/components/JobBadges';
+import { Button } from '@/components/ui/Button';
+import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type { PaginatedJobsResponse } from '@/lib/types';
-import { PriorityBadge, StatusBadge, shortJobRef } from './JobBadges';
-
-interface MyJobsClientProps {
-  currentUserId: string;
-  businessTimezone: string;
-}
 
 const DEFAULT_PAGE_SIZE = 10;
 
 export function MyJobsClient({
   currentUserId,
   businessTimezone,
-}: MyJobsClientProps) {
+}: {
+  currentUserId: string;
+  businessTimezone: string;
+}) {
   const [page, setPage] = useState(1);
-  const [jobsData, setJobsData] = useState<PaginatedJobsResponse | null>(null);
+  const [data, setData] = useState<PaginatedJobsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const loadMyJobs = useCallback(async () => {
+  const loadMyJobs = useCallback(async (targetPage: number) => {
     setIsLoading(true);
     setErrorMessage(null);
-
     try {
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: String(DEFAULT_PAGE_SIZE),
-      });
-
-      const response = await fetch(`/api/my-jobs?${params.toString()}`, {
-        cache: 'no-store',
-      });
+      const response = await fetch(
+        `/api/my-jobs?page=${targetPage}&pageSize=${DEFAULT_PAGE_SIZE}`,
+        {
+          method: 'GET',
+          cache: 'no-store',
+        },
+      );
+      const payload = (await response.json().catch(() => null)) as
+        | PaginatedJobsResponse
+        | { message?: string }
+        | null;
 
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          message?: string;
-        } | null;
-        throw new Error(body?.message || 'Failed to load your assigned jobs');
+        const msg =
+          payload && 'message' in payload && typeof payload.message === 'string'
+            ? payload.message
+            : 'Unable to load assigned jobs.';
+        setErrorMessage(msg);
+        return;
       }
 
-      const data = (await response.json()) as PaginatedJobsResponse;
-      setJobsData(data);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Unable to load assigned jobs',
-      );
+      setData(payload as PaginatedJobsResponse);
+    } catch {
+      setErrorMessage('Network error while loading your assigned jobs.');
     } finally {
       setIsLoading(false);
     }
-  }, [page]);
+  }, []);
 
   useEffect(() => {
-    void loadMyJobs();
-  }, [loadMyJobs]);
+    void loadMyJobs(page);
+  }, [loadMyJobs, page]);
 
-  const total = jobsData?.meta.total ?? 0;
-  const totalPages = jobsData?.meta.totalPages ?? 0;
-  const jobs = jobsData?.data ?? [];
+  const jobs = data?.data ?? [];
+  const total = data?.meta.total ?? 0;
+  const totalPages = data?.meta.totalPages ?? 0;
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          My Jobs
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Active, non-archived service jobs assigned to your account. Open a job
-          to update status, record parts, add notes, and review its timeline.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+            My Jobs
+          </h1>
+          <p className="mt-1 text-sm text-[#475569]">
+            Active service visits assigned to your schedule. Open a job to
+            update status, record parts, and add field notes.
+          </p>
+        </div>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={isLoading}
+          onClick={() => void loadMyJobs(page)}
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <span>Refresh</span>
+        </Button>
       </div>
 
-      {isLoading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Loading assigned jobs...
+      {isLoading && !data ? (
+        <div className="fsd-surface space-y-3 p-6 animate-pulse">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-16 rounded-lg bg-[#F1F5F9]" />
+          ))}
         </div>
       ) : errorMessage ? (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800">
-          <p className="font-medium">{errorMessage}</p>
-          <button
-            type="button"
-            onClick={() => void loadMyJobs()}
-            className="mt-3 rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+        <div
+          role="alert"
+          className="fsd-surface border-[#FECACA] bg-[#FEF2F2] p-6 text-sm text-[#B91C1C]"
+        >
+          <p className="font-semibold">{errorMessage}</p>
+          <Button
+            variant="dangerOutline"
+            size="sm"
+            onClick={() => void loadMyJobs(page)}
+            className="mt-3 bg-white"
           >
             Retry
-          </button>
+          </Button>
         </div>
       ) : jobs.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-base font-semibold text-slate-800">
+        <div className="fsd-surface flex flex-col items-center p-10 text-center">
+          <NoJobsIllustration />
+          <p className="mt-4 text-base font-bold text-[#0F172A]">
             No assigned jobs
           </p>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-[#475569]">
             You do not have any active jobs assigned right now.
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Ref</th>
-                  <th className="px-4 py-3">Customer & Site</th>
-                  <th className="px-4 py-3">Scheduled ({businessTimezone})</th>
-                  <th className="px-4 py-3">Duration</th>
-                  <th className="px-4 py-3">Priority</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Assigned Technicians</th>
-                  <th className="px-4 py-3 text-right">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {jobs.map((job) => (
-                  <tr key={job.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-medium text-slate-600">
-                      <span title={job.id}>{shortJobRef(job.id)}</span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-slate-900">
-                        {job.customerName}
-                      </div>
-                      <div className="max-w-xs truncate text-xs text-slate-500">
-                        {job.siteAddress}
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-700">
-                      {formatScheduledWindow(
-                        job.scheduledStartAt,
-                        job.estimatedDurationMinutes,
-                        businessTimezone,
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                      {job.estimatedDurationMinutes} min
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <PriorityBadge priority={job.priority} />
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <StatusBadge status={job.status} />
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      <div className="flex flex-wrap gap-1.5">
-                        {job.assignedTechnicians.map((tech) => (
-                          <span
-                            key={tech.assignmentId || tech.id}
-                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
-                              tech.id === currentUserId
-                                ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {tech.name}
-                            {tech.id === currentUserId ? ' (You)' : ''}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <Link
-                        href={`/jobs/${job.id}`}
-                        className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                      >
-                        View
-                      </Link>
-                    </td>
+        <div className="space-y-3">
+          <div className="xl:overflow-hidden xl:rounded-2xl xl:border xl:border-[#DCE2EA] xl:bg-white">
+            <div className="xl:overflow-x-auto">
+              <table className="block w-full text-sm xl:table xl:divide-y xl:divide-[#E2E8F0]">
+                <thead className="hidden bg-[#F8FAFC] text-left text-[11px] font-bold uppercase tracking-wider text-[#475569] xl:table-header-group">
+                  <tr>
+                    <th className="px-4 py-3">Customer & Ref</th>
+                    <th className="px-4 py-3">Scheduled ({businessTimezone})</th>
+                    <th className="px-4 py-3">Priority</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Assigned Crew</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="block space-y-3 xl:table-row-group xl:space-y-0 xl:divide-y xl:divide-[#E2E8F0]">
+                  {jobs.map((job) => (
+                    <tr
+                      key={job.id}
+                      className="block rounded-2xl border border-[#DCE2EA] bg-white p-4 transition-colors xl:table-row xl:rounded-none xl:border-0 xl:p-0 xl:hover:bg-[#F8FAFC]"
+                    >
+                      <td className="block xl:max-w-[260px] xl:table-cell xl:px-4 xl:py-3 xl:align-top">
+                        <span
+                          title={job.id}
+                          className="font-mono text-[11px] font-semibold text-[#64748B]"
+                        >
+                          {shortJobRef(job.id)}
+                        </span>
+                        <div className="mt-0.5 font-semibold text-[#0F172A]">
+                          {job.customerName}
+                        </div>
+                        <div
+                          title={job.siteAddress}
+                          className="text-xs text-[#64748B] xl:truncate"
+                        >
+                          {job.siteAddress}
+                        </div>
+                      </td>
+
+                      <td className="mt-2 block whitespace-nowrap xl:mt-0 xl:table-cell xl:px-4 xl:py-3 xl:align-top">
+                        <div className="tabular-nums text-xs font-semibold text-[#0F172A]">
+                          {formatDateTimeInBusinessTz(
+                            job.scheduledStartAt,
+                            businessTimezone,
+                          )}
+                        </div>
+                        <div className="tabular-nums mt-0.5 font-mono text-[11px] text-[#64748B]">
+                          {job.estimatedDurationMinutes} min
+                        </div>
+                      </td>
+
+                      <td className="mt-2 inline-block whitespace-nowrap pr-2 align-middle xl:mt-0 xl:table-cell xl:px-4 xl:py-3">
+                        <PriorityBadge priority={job.priority} />
+                      </td>
+
+                      <td className="mt-2 inline-block whitespace-nowrap align-middle xl:mt-0 xl:table-cell xl:px-4 xl:py-3">
+                        <StatusBadge status={job.status} />
+                      </td>
+
+                      <td className="mt-2.5 block align-middle xl:mt-0 xl:table-cell xl:px-4 xl:py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          {job.assignedTechnicians.map((tech) => {
+                            const isSelf = tech.id === currentUserId;
+                            return (
+                              <span
+                                key={tech.assignmentId || tech.id}
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${
+                                  isSelf
+                                    ? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]'
+                                    : 'border-[#DCE2EA] bg-[#F8FAFC] text-[#0F172A]'
+                                }`}
+                              >
+                                {tech.name}
+                                {isSelf ? ' (You)' : ''}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </td>
+
+                      <td className="mt-3 block border-t border-[#E2E8F0] pt-3 align-middle xl:mt-0 xl:table-cell xl:border-0 xl:px-4 xl:py-3 xl:text-right">
+                        <Link
+                          href={`/jobs/${job.id}`}
+                          className="inline-flex h-8 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white px-3 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
+                        >
+                          View
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-            <div>
-              Total assigned: <span className="font-semibold">{total}</span>
+          <div className="fsd-surface flex flex-col gap-2 bg-[#F8FAFC] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
+            <div className="tabular-nums">
+              Total assigned:{' '}
+              <span className="font-semibold text-[#0F172A]">{total}</span>
               {totalPages > 0 ? (
                 <span className="ml-2">
                   (Page {page} of {totalPages})
@@ -185,22 +232,22 @@ export function MyJobsClient({
               ) : null}
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={page <= 1 || isLoading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Previous
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={totalPages === 0 || page >= totalPages || isLoading}
                 onClick={() => setPage((p) => p + 1)}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
-              </button>
+              </Button>
             </div>
           </div>
         </div>

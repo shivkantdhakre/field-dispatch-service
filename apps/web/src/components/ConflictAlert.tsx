@@ -1,111 +1,118 @@
 'use client';
 
 import Link from 'next/link';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { motion } from 'motion/react';
+import { shortJobRef } from '@/components/JobBadges';
+import { Button } from '@/components/ui/Button';
 import { formatScheduledWindow } from '@/lib/datetime';
-import type { ApiErrorBody } from '@/lib/types';
+import type { ApiErrorBody, ScheduleConflictDetail } from '@/lib/types';
 
-function shortRef(id: string): string {
-  return `#${id.slice(0, 8).toUpperCase()}`;
-}
-
-export function extractErrorMessage(
-  body: ApiErrorBody | null,
-  fallback: string,
-): string {
-  if (!body?.message) {
-    return fallback;
+export function extractConflictDetails(
+  payload: unknown,
+): { message: string; conflicts: ScheduleConflictDetail[] } {
+  if (!payload || typeof payload !== 'object') {
+    return {
+      message: 'A scheduling conflict or state update prevented this change.',
+      conflicts: [],
+    };
   }
-  return Array.isArray(body.message) ? body.message.join(', ') : body.message;
+
+  const body = payload as ApiErrorBody;
+  const message = Array.isArray(body.message)
+    ? body.message.join(', ')
+    : body.message || 'The schedule or state changed cleanly before your save.';
+
+  const conflicts = Array.isArray(body.conflicts)
+    ? body.conflicts
+    : body.conflict
+      ? [body.conflict]
+      : [];
+  return { message, conflicts };
 }
 
 export function ConflictAlert({
-  error,
+  title,
+  errorData,
   businessTimezone,
-  onRefresh,
+  onRefreshJob,
   isRefreshing = false,
 }: {
-  error: ApiErrorBody | string;
+  title: string;
+  errorData: { message: string; conflicts: ScheduleConflictDetail[] };
   businessTimezone: string;
-  onRefresh?: () => void;
+  onRefreshJob?: () => void;
   isRefreshing?: boolean;
 }) {
-  if (typeof error === 'string') {
-    return (
-      <div
-        role="alert"
-        className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-      >
-        {error}
-      </div>
-    );
-  }
-
-  const conflicts =
-    error.conflicts && error.conflicts.length > 0
-      ? error.conflicts
-      : error.conflict
-        ? [error.conflict]
-        : [];
-  const headline = extractErrorMessage(error, 'Operation could not be completed.');
-
   return (
-    <div
+    <motion.div
       role="alert"
-      className="space-y-3 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900"
+      initial={{ opacity: 0, scale: 0.985 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+      className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="font-semibold text-rose-950">
-            {conflicts.length > 0 ? 'Scheduling Conflict' : 'Action Rejected'}
+      <div className="flex items-start gap-2.5">
+        <AlertTriangle
+          className="mt-0.5 h-4 w-4 shrink-0 text-[#B91C1C]"
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="font-bold text-[#991B1B]">{title}</p>
+          <p className="mt-1 text-sm leading-relaxed text-[#7F1D1D]">
+            {errorData.message}
           </p>
-          <p className="mt-0.5 text-rose-800">{headline}</p>
-        </div>
-        {onRefresh ? (
-          <button
-            type="button"
-            disabled={isRefreshing}
-            onClick={onRefresh}
-            className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-900 hover:bg-rose-100 disabled:opacity-50"
-          >
-            {isRefreshing ? 'Refreshing...' : 'Refresh job'}
-          </button>
-        ) : null}
-      </div>
 
-      {conflicts.length > 0 ? (
-        <ul className="space-y-2 border-t border-rose-200 pt-2">
-          {conflicts.map((conflict) => (
-            <li
-              key={`${conflict.technicianId}-${conflict.conflictingJobId}`}
-              className="rounded-md border border-rose-200 bg-white/80 p-2.5 text-xs text-slate-800"
+          {onRefreshJob ? (
+            <Button
+              variant="dangerOutline"
+              size="xs"
+              onClick={onRefreshJob}
+              disabled={isRefreshing}
+              className="mt-3 bg-white"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-slate-900">
-                  {conflict.technicianName}
-                </span>
-                <Link
-                  href={`/jobs/${conflict.conflictingJobId}`}
-                  className="font-mono font-semibold text-sky-700 hover:underline"
+              <RefreshCw
+                className={`h-3 w-3 ${isRefreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isRefreshing ? 'Refreshing…' : 'Refresh job'}</span>
+            </Button>
+          ) : null}
+
+          {errorData.conflicts.length > 0 ? (
+            <ul className="mt-3 space-y-2 border-t border-[#FECACA] pt-3">
+              {errorData.conflicts.map((conflict) => (
+                <li
+                  key={`${conflict.technicianId}-${conflict.conflictingJobId}`}
+                  className="rounded-lg border border-[#FECACA] bg-white px-3 py-2 text-xs text-[#0F172A]"
                 >
-                  {shortRef(conflict.conflictingJobId)} ·{' '}
-                  {conflict.conflictingCustomerName}
-                </Link>
-              </div>
-              <p className="mt-1 text-slate-600">
-                Scheduled:{' '}
-                <span className="font-medium text-slate-800">
-                  {formatScheduledWindow(
-                    conflict.conflictingScheduledStartAt,
-                    conflict.conflictingDurationMinutes,
-                    businessTimezone,
-                  )}
-                </span>{' '}
-                ({conflict.conflictingDurationMinutes} min)
-              </p>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {conflict.technicianName}
+                    </span>
+                    <Link
+                      href={`/jobs/${conflict.conflictingJobId}`}
+                      className="font-mono font-semibold text-[#1D4ED8] hover:underline"
+                    >
+                      {shortJobRef(conflict.conflictingJobId)} ·{' '}
+                      {conflict.conflictingCustomerName}
+                    </Link>
+                  </div>
+                  <p className="tabular-nums mt-1 text-[#475569]">
+                    Scheduled:{' '}
+                    {formatScheduledWindow(
+                      conflict.conflictingScheduledStartAt,
+                      conflict.conflictingDurationMinutes,
+                      businessTimezone,
+                    )}{' '}
+                    ({conflict.conflictingDurationMinutes} min)
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      </div>
+    </motion.div>
   );
 }

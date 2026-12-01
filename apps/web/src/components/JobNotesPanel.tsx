@@ -1,320 +1,284 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { MessageSquarePlus } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/Button';
+import { Textarea } from '@/components/ui/Input';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type {
-  ApiErrorBody,
   JobEventRecord,
-  JobRecord,
   PaginatedJobEventsResponse,
-  UserRole,
 } from '@/lib/types';
-import { extractErrorMessage } from './ConflictAlert';
 
 const PAGE_SIZE = 25;
 
-interface JobNotesPanelProps {
-  job: JobRecord;
-  role: UserRole;
-  currentUserId: string;
-  businessTimezone: string;
-  refreshTrigger: number;
-  onNoteAdded: () => void;
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const raw = (payload as { message?: string | string[] }).message;
+    if (Array.isArray(raw)) return raw.join(', ');
+    if (typeof raw === 'string' && raw.trim()) return raw;
+  }
+  return fallback;
 }
 
 export function JobNotesPanel({
-  job,
-  role,
-  currentUserId,
+  jobId,
   businessTimezone,
-  refreshTrigger,
+  canAddNotes,
   onNoteAdded,
-}: JobNotesPanelProps) {
+}: {
+  jobId: string;
+  businessTimezone: string;
+  canAddNotes: boolean;
+  onNoteAdded: () => void;
+}) {
   const [notes, setNotes] = useState<JobEventRecord[]>([]);
-  const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [loadOlderError, setLoadOlderError] = useState<string | null>(null);
 
   const [noteInput, setNoteInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const isArchived = job.archivedAt !== null;
-  const isAssignedTech =
-    role === 'TECHNICIAN' &&
-    job.assignedTechnicians.some((tech) => tech.id === currentUserId);
-  const canAddNote = !isArchived && (role === 'DISPATCHER' || isAssignedTech);
-
-  const fetchNotesPage = useCallback(
-    async (targetPage: number, append: boolean) => {
-      if (append) {
-        setIsLoadingMore(true);
-        setLoadMoreError(null);
-      } else {
-        setIsLoading(true);
+  const loadPage = useCallback(
+    async (targetPage: number, mode: 'replace' | 'append') => {
+      if (mode === 'replace') {
+        setIsInitialLoading(true);
         setLoadError(null);
-        setLoadMoreError(null);
+      } else {
+        setIsLoadingOlder(true);
+        setLoadOlderError(null);
       }
 
       try {
-        const response = await fetch(
-          `/api/jobs/${job.id}/events?eventType=NOTE_ADDED&page=${targetPage}&pageSize=${PAGE_SIZE}`,
+        const res = await fetch(
+          `/api/jobs/${jobId}/events?eventType=NOTE_ADDED&page=${targetPage}&pageSize=${PAGE_SIZE}`,
           { cache: 'no-store' },
         );
-        if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-          throw new Error(
-            extractErrorMessage(body, 'Failed to load job notes.'),
+        const payload = (await res.json().catch(() => null)) as unknown;
+        if (!res.ok) {
+          const msg = extractErrorMessage(
+            payload,
+            'Unable to load notes for this job.',
           );
+          if (mode === 'replace') setLoadError(msg);
+          else setLoadOlderError(msg);
+          return;
         }
 
-        const payload = (await response.json()) as PaginatedJobEventsResponse;
-        setPage(payload.meta.page);
-        setTotal(payload.meta.total);
-        setTotalPages(payload.meta.totalPages);
-
-        setNotes((prev) => {
-          const combined = append ? [...prev, ...payload.data] : payload.data;
-          const byId = new Map<string, JobEventRecord>();
-          for (const item of combined) {
-            byId.set(item.id, item);
-          }
-          return Array.from(byId.values()).sort(
-            (a, b) => a.eventSequence - b.eventSequence,
-          );
-        });
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'Unable to load job notes.';
-        if (append) {
-          setLoadMoreError(message);
-        } else {
-          setLoadError(message);
-        }
+        const data = payload as PaginatedJobEventsResponse;
+        setNotes((prev) =>
+          mode === 'replace' ? data.data : [...prev, ...data.data],
+        );
+        setTotal(data.meta.total);
+        setPage(data.meta.page);
+        setTotalPages(data.meta.totalPages);
+      } catch {
+        const msg = 'Network error while loading job notes.';
+        if (mode === 'replace') setLoadError(msg);
+        else setLoadOlderError(msg);
       } finally {
-        setIsLoading(false);
-        setIsLoadingMore(false);
+        setIsInitialLoading(false);
+        setIsLoadingOlder(false);
       }
     },
-    [job.id],
+    [jobId],
   );
 
   useEffect(() => {
-    void fetchNotesPage(1, false);
-  }, [fetchNotesPage, refreshTrigger]);
+    void loadPage(1, 'replace');
+  }, [loadPage]);
 
-  const chronologicalNotes = useMemo(
-    () => [...notes].sort((a, b) => a.eventSequence - b.eventSequence),
-    [notes],
-  );
-
-  const hasMore = page < totalPages;
-
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (isSubmitting || !canAddNote) {
-      return;
-    }
+  const handleAddNote = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setSubmitError(null);
 
     const trimmed = noteInput.trim();
     if (!trimmed) {
       setSubmitError('Note text is required.');
       return;
     }
-    if (trimmed.length > 4000) {
-      setSubmitError('Note must be 4000 characters or fewer.');
-      return;
-    }
 
-    setSubmitError(null);
     setIsSubmitting(true);
-
     try {
-      const response = await fetch(`/api/jobs/${job.id}/notes`, {
+      const response = await fetch(`/api/jobs/${jobId}/notes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note: trimmed }),
       });
-
-      const body = (await response.json().catch(() => null)) as
-        | JobEventRecord
-        | ApiErrorBody
-        | null;
-
+      const payload = (await response.json().catch(() => null)) as unknown;
       if (!response.ok) {
         setSubmitError(
-          extractErrorMessage(
-            body as ApiErrorBody | null,
-            'Failed to add job note.',
-          ),
+          extractErrorMessage(payload, 'Unable to add job note.'),
         );
         return;
       }
 
       setNoteInput('');
-      await fetchNotesPage(1, false);
+      await loadPage(1, 'replace');
       onNoteAdded();
+      toast.success('Field note added.');
     } catch {
-      setSubmitError('Network error while saving note.');
+      setSubmitError('Network error while adding note.');
     } finally {
       setIsSubmitting(false);
     }
-  }
+  };
+
+  const hasOlder = page < totalPages;
+  const displayedNotes = [...notes].reverse();
 
   return (
     <section
-      aria-labelledby="notes-heading"
-      className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+      aria-labelledby="job-notes-heading"
+      className="fsd-surface p-5 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2
-            id="notes-heading"
-            className="text-sm font-semibold uppercase tracking-wider text-slate-500"
+            id="job-notes-heading"
+            className="text-base font-bold text-[#0F172A]"
           >
             Job Notes ({total})
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Immutable chronological field and dispatch notes
-            {total > 0
-              ? ` · Showing ${chronologicalNotes.length} of ${total}`
-              : ''}
-            .
+          <p className="mt-0.5 text-xs text-[#64748B]">
+            Chronological field & dispatch log · Showing {notes.length} of{' '}
+            {total}.
           </p>
         </div>
+
+        {hasOlder ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={isLoadingOlder}
+            onClick={() => void loadPage(page + 1, 'append')}
+          >
+            {isLoadingOlder ? 'Loading…' : 'Load older notes'}
+          </Button>
+        ) : null}
       </div>
 
-      {isLoading ? (
-        <p className="text-sm text-slate-500">Loading notes...</p>
-      ) : loadError ? (
+      {loadOlderError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#B91C1C]"
         >
-          <span>{loadError}</span>
-          <button
-            type="button"
-            onClick={() => void fetchNotesPage(1, false)}
-            className="rounded-md border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+          <span>{loadOlderError}</span>
+          <Button
+            variant="dangerOutline"
+            size="xs"
+            onClick={() => void loadPage(page + 1, 'append')}
+            className="bg-white"
           >
             Retry
-          </button>
+          </Button>
         </div>
-      ) : chronologicalNotes.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm text-slate-600">
-          No notes have been added to this job yet.
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {hasMore ? (
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={isLoadingMore}
-                onClick={() => void fetchNotesPage(page + 1, true)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                {isLoadingMore ? 'Loading older notes...' : 'Load older notes'}
-              </button>
-              {loadMoreError ? (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-                >
-                  <span>{loadMoreError}</span>
-                  <button
-                    type="button"
-                    onClick={() => void fetchNotesPage(page + 1, true)}
-                    className="rounded border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-800 hover:bg-rose-100"
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+      ) : null}
 
-          {chronologicalNotes.map((entry) => {
-            const rawNote = entry.metadata?.note;
-            const noteText = typeof rawNote === 'string' ? rawNote : '';
-            return (
-              <article
-                key={entry.id}
-                className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                  <span className="font-semibold text-slate-800">
-                    {entry.actor.name}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] text-slate-400">
-                      #{entry.eventSequence}
+      <div className="mt-4">
+        {isInitialLoading ? (
+          <div className="h-24 animate-pulse rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]" />
+        ) : loadError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#B91C1C]"
+          >
+            <p className="font-medium">{loadError}</p>
+            <Button
+              variant="dangerOutline"
+              size="xs"
+              onClick={() => void loadPage(1, 'replace')}
+              className="mt-2 bg-white"
+            >
+              Retry
+            </Button>
+          </div>
+        ) : displayedNotes.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-6 text-center text-xs font-medium text-[#64748B]">
+            No notes recorded on this job yet.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {displayedNotes.map((note) => {
+              const text =
+                typeof note.metadata?.note === 'string'
+                  ? note.metadata.note
+                  : '';
+              return (
+                <article
+                  key={note.id}
+                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#0F172A]">
+                      {note.actor.name}
                     </span>
-                    <span>
+                    <span className="tabular-nums font-mono text-[11px] text-[#64748B]">
+                      #{note.eventSequence} ·{' '}
                       {formatDateTimeInBusinessTz(
-                        entry.createdAt,
+                        note.createdAt,
                         businessTimezone,
                       )}
                     </span>
                   </div>
-                </div>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-800">
-                  {noteText}
-                </p>
-              </article>
-            );
-          })}
-        </div>
-      )}
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-[#1E293B]">
+                    {text}
+                  </p>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
-      {canAddNote ? (
+      {canAddNotes ? (
         <form
-          onSubmit={handleSubmit}
-          className="space-y-3 border-t border-slate-100 pt-4"
+          onSubmit={handleAddNote}
+          className="mt-5 space-y-3 border-t border-[#E2E8F0] pt-4"
         >
           <div className="flex items-center justify-between gap-2">
             <label
               htmlFor="job-note-input"
-              className="text-xs font-semibold uppercase tracking-wider text-slate-500"
+              className="text-xs font-bold uppercase tracking-wider text-[#475569]"
             >
               Add Note
             </label>
-            <span className="text-xs text-slate-400">
+            <span className="tabular-nums font-mono text-[11px] text-[#64748B]">
               {noteInput.length}/4000
             </span>
           </div>
-
-          {submitError ? (
-            <p
-              role="alert"
-              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800"
-            >
-              {submitError}
-            </p>
-          ) : null}
-
-          <textarea
+          <Textarea
             id="job-note-input"
             rows={3}
             maxLength={4000}
             value={noteInput}
             onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="Add an immutable note for dispatch or field history…"
             disabled={isSubmitting}
-            placeholder="Add an immutable note for dispatch or field history..."
-            className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
           />
-
-          <button
-            type="submit"
-            disabled={isSubmitting || !noteInput.trim()}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isSubmitting ? 'Saving...' : 'Add Note'}
-          </button>
+          {submitError ? (
+            <p role="alert" className="text-xs font-semibold text-[#B91C1C]">
+              {submitError}
+            </p>
+          ) : null}
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              variant="dark"
+              size="sm"
+              disabled={isSubmitting}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isSubmitting ? 'Adding…' : 'Add Note'}</span>
+            </Button>
+          </div>
         </form>
       ) : null}
     </section>

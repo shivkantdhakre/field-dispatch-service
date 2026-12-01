@@ -1,581 +1,782 @@
 'use client';
 
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Briefcase,
+  CheckCircle2,
+  CircleDashed,
+  Clock,
+  Layers,
+  Plus,
+  RefreshCw,
+  Truck,
+  UserCheck,
+  Users,
+  Wrench,
+} from 'lucide-react';
+import { DailyCsvExportControl } from '@/components/DailyCsvExportControl';
+import { Button } from '@/components/ui/Button';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import type { DashboardSummaryResponse, JobStatus } from '@/lib/types';
-import { DailyCsvExportControl } from './DailyCsvExportControl';
+import { cn } from '@/lib/utils';
 
-interface DispatcherDashboardClientProps {
-  userName: string;
-  businessTimezone: string;
+const STATUS_META: Array<{
+  status: JobStatus;
+  label: string;
+  barClass: string;
+  pillClass: string;
+  Icon: typeof CircleDashed;
+}> = [
+  {
+    status: 'UNASSIGNED',
+    label: 'Unassigned',
+    barClass: 'bg-[#64748B]',
+    pillClass: 'border-[#CBD5E1] bg-[#F1F5F9] text-[#334155]',
+    Icon: CircleDashed,
+  },
+  {
+    status: 'ASSIGNED',
+    label: 'Assigned',
+    barClass: 'bg-[#1D4ED8]',
+    pillClass: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
+    Icon: UserCheck,
+  },
+  {
+    status: 'EN_ROUTE',
+    label: 'En Route',
+    barClass: 'bg-[#D97706]',
+    pillClass: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
+    Icon: Truck,
+  },
+  {
+    status: 'ON_SITE',
+    label: 'On Site',
+    barClass: 'bg-[#0F766E]',
+    pillClass: 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]',
+    Icon: Wrench,
+  },
+  {
+    status: 'COMPLETED',
+    label: 'Completed',
+    barClass: 'bg-[#15803D]',
+    pillClass: 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]',
+    Icon: CheckCircle2,
+  },
+];
+
+function extractError(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const raw = (payload as { message?: string | string[] }).message;
+    if (Array.isArray(raw)) return raw.join(', ');
+    if (typeof raw === 'string' && raw.trim()) return raw;
+  }
+  return fallback;
 }
 
-const STATUS_META: Record<
-  JobStatus,
-  { label: string; barClass: string; badgeClass: string }
-> = {
-  UNASSIGNED: {
-    label: 'Unassigned',
-    barClass: 'bg-slate-500',
-    badgeClass: 'bg-slate-100 text-slate-800 border-slate-200',
-  },
-  ASSIGNED: {
-    label: 'Assigned',
-    barClass: 'bg-indigo-600',
-    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-  },
-  EN_ROUTE: {
-    label: 'En Route',
-    barClass: 'bg-amber-500',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
-  },
-  ON_SITE: {
-    label: 'On Site',
-    barClass: 'bg-cyan-600',
-    badgeClass: 'bg-cyan-50 text-cyan-800 border-cyan-200',
-  },
-  COMPLETED: {
-    label: 'Completed',
-    barClass: 'bg-emerald-600',
-    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-  },
-};
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-6 animate-pulse" aria-busy="true">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-2">
+          <div className="h-7 w-56 rounded-lg bg-[#E2E8F0]" />
+          <div className="h-4 w-72 rounded-md bg-[#E2E8F0]" />
+        </div>
+        <div className="flex gap-2">
+          <div className="h-9 w-28 rounded-lg bg-[#E2E8F0]" />
+          <div className="h-9 w-24 rounded-lg bg-[#E2E8F0]" />
+          <div className="h-9 w-28 rounded-lg bg-[#E2E8F0]" />
+        </div>
+      </div>
 
-function shortMonthDay(dateStr: string): string {
-  const parts = dateStr.split('-');
-  if (parts.length !== 3) {
-    return dateStr;
-  }
-  return `${parts[1]}-${parts[2]}`;
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div
+            key={i}
+            className="h-28 rounded-xl border border-[#DCE2EA] bg-white p-4"
+          >
+            <div className="h-3.5 w-24 rounded bg-[#E2E8F0]" />
+            <div className="mt-4 h-7 w-14 rounded bg-[#E2E8F0]" />
+          </div>
+        ))}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="h-72 rounded-xl border border-[#DCE2EA] bg-white p-5" />
+        <div className="h-72 rounded-xl border border-[#DCE2EA] bg-white p-5" />
+      </div>
+    </div>
+  );
 }
 
 export function DispatcherDashboardClient({
   userName,
+  initialDate,
   businessTimezone,
-}: DispatcherDashboardClientProps) {
+}: {
+  userName: string;
+  initialDate?: string;
+  businessTimezone: string;
+}) {
+  const fallbackDate = useMemo(() => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: businessTimezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (t: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === t)?.value ?? '01';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  }, [businessTimezone]);
   const [summary, setSummary] = useState<DashboardSummaryResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [focusedBucketDate, setFocusedBucketDate] = useState<string | null>(null);
 
-  const loadSummary = useCallback(async () => {
-    setIsLoading(true);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const loadSummary = useCallback(async (isManualRefresh = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (isManualRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
     setErrorMessage(null);
 
     try {
       const response = await fetch('/api/dashboard/summary', {
+        method: 'GET',
         cache: 'no-store',
+        signal: controller.signal,
       });
+      const payload = (await response.json().catch(() => null)) as unknown;
 
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          message?: string;
-        } | null;
-        throw new Error(body?.message || 'Failed to load dashboard metrics');
+        setErrorMessage(extractError(payload, 'Unable to load dashboard summary.'));
+        return;
       }
 
-      const data = (await response.json()) as DashboardSummaryResponse;
+      const data = payload as DashboardSummaryResponse;
       setSummary(data);
       notifyLateAlertsChanged();
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load dashboard metrics',
-      );
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        setErrorMessage('Network error while loading dashboard summary.');
+      }
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadSummary();
+    void loadSummary(false);
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [loadSummary]);
 
-  const totalNonArchived = summary
-    ? summary.statusBreakdown.reduce((acc, item) => acc + item.count, 0)
-    : 0;
+  const statusTotals = useMemo(() => {
+    if (!summary) return new Map<JobStatus, number>();
+    return new Map(
+      summary.statusBreakdown.map((item) => [item.status, item.count]),
+    );
+  }, [summary]);
 
-  const maxTechLoad = summary
-    ? Math.max(1, ...summary.technicianWorkload.map((t) => t.activeJobCount))
-    : 1;
+  const totalNonArchivedJobs = useMemo(() => {
+    if (!summary) return 0;
+    return summary.statusBreakdown.reduce((sum, item) => sum + item.count, 0);
+  }, [summary]);
 
-  const totalTeamActiveAssignments = summary
-    ? summary.technicianWorkload.reduce((acc, t) => acc + t.activeJobCount, 0)
-    : 0;
-  const avgTechLoad =
-    summary && summary.technicianWorkload.length > 0
-      ? totalTeamActiveAssignments / summary.technicianWorkload.length
-      : 0;
+  const maxWorkloadCount = useMemo(() => {
+    if (!summary || summary.technicianWorkload.length === 0) return 1;
+    return Math.max(
+      1,
+      ...summary.technicianWorkload.map((item) => item.activeJobCount),
+    );
+  }, [summary]);
 
-  const maxDailyCompletions = summary
-    ? Math.max(1, ...summary.completionTrend.map((d) => d.count))
-    : 1;
-  const total14DayCompletions = summary
-    ? summary.completionTrend.reduce((acc, d) => acc + d.count, 0)
-    : 0;
+  const maxDailyCompleted = useMemo(() => {
+    if (!summary || summary.completionTrend.length === 0) return 1;
+    return Math.max(
+      1,
+      ...summary.completionTrend.map((item) => item.count),
+    );
+  }, [summary]);
+
+  const total14DayCompleted = useMemo(() => {
+    if (!summary) return 0;
+    return summary.completionTrend.reduce((sum, b) => sum + b.count, 0);
+  }, [summary]);
+
+  const selectedBucket = useMemo(() => {
+    if (!summary || summary.completionTrend.length === 0) return null;
+    if (focusedBucketDate) {
+      return (
+        summary.completionTrend.find((b) => b.date === focusedBucketDate) ??
+        null
+      );
+    }
+    return (
+      summary.completionTrend.find((b) => b.date === summary.todayDate) ??
+      summary.completionTrend[summary.completionTrend.length - 1] ??
+      null
+    );
+  }, [summary, focusedBucketDate]);
+
+  if (isLoading && !summary) {
+    return <DashboardSkeleton />;
+  }
+
+  if (errorMessage && !summary) {
+    return (
+      <div
+        role="alert"
+        className="fsd-surface border-[#FECACA] bg-[#FEF2F2] p-6 text-sm text-[#B91C1C]"
+      >
+        <p className="font-semibold">{errorMessage}</p>
+        <Button
+          variant="dangerOutline"
+          size="sm"
+          onClick={() => void loadSummary(false)}
+          className="mt-3 bg-white"
+        >
+          Retry
+        </Button>
+      </div>
+    );
+  }
+
+  if (!summary) return null;
+
+  const lateCount = summary.kpis.lateJobs;
 
   return (
     <div className="space-y-6">
-      {/* Header + quick links */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+      {/* Header & Single-Row Operations Bar */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
             Dispatch Operations
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Signed in as <span className="font-medium">{userName}</span> ·
-            Business timezone:{' '}
-            <span className="font-medium">
-              {summary?.timezone ?? businessTimezone}
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[#475569]">
+            <span>
+              Signed in as{' '}
+              <strong className="font-semibold text-[#0F172A]">
+                {userName}
+              </strong>
             </span>
-            {summary ? ` · Current local date: ${summary.todayDate}` : ''}
-          </p>
+            <span className="text-[#CBD5E1]" aria-hidden="true">
+              /
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#475569]">
+              <Clock className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+              <span>
+                {summary.todayDate} ({summary.timezone || businessTimezone})
+              </span>
+            </span>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Link
-            href="/jobs"
-            className="rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-          >
-            All Jobs
-          </Link>
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/jobs/new"
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            className="fsd-interactive-btn inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-[#1E40AF]"
           >
-            Create Job
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Create Job</span>
           </Link>
           <Link
-            href="/technicians"
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            href="/jobs"
+            className="fsd-interactive-btn inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
           >
-            Technicians
+            <Briefcase className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+            <span>All Jobs</span>
           </Link>
           <Link
             href="/bulk-dispatch"
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            className="fsd-interactive-btn inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
           >
-            Bulk Dispatch
+            <Layers className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+            <span>Bulk Dispatch</span>
           </Link>
-          <button
-            type="button"
-            onClick={() => void loadSummary()}
-            disabled={isLoading}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          <Link
+            href="/technicians"
+            className="fsd-interactive-btn inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
           >
-            {isLoading ? 'Refreshing...' : 'Refresh'}
-          </button>
+            <Users className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+            <span>Technicians</span>
+          </Link>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={isRefreshing}
+            onClick={() => void loadSummary(true)}
+            className="h-9"
+          >
+            <RefreshCw
+              className={cn(
+                'h-3.5 w-3.5 text-[#475569]',
+                isRefreshing && 'animate-spin',
+              )}
+              aria-hidden="true"
+            />
+            <span>{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
+          </Button>
         </div>
       </div>
 
-      {/* Daily CSV export strip */}
-      <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Daily Dispatch Sheet (CSV)
-          </h2>
-          <p className="text-xs text-slate-500">
-            Export non-archived jobs scheduled on a business-local calendar date.
-          </p>
-        </div>
-        <DailyCsvExportControl businessTimezone={businessTimezone} />
-      </section>
-
-      {isLoading && !summary ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Loading operational dashboard metrics...
-        </div>
-      ) : errorMessage && !summary ? (
+      {errorMessage ? (
         <div
           role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800"
+          className="fsd-surface border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
         >
-          <p className="font-semibold">{errorMessage}</p>
-          <button
-            type="button"
-            onClick={() => void loadSummary()}
-            className="mt-3 rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
-          >
-            Retry
-          </button>
+          {errorMessage}
         </div>
-      ) : summary ? (
-        <>
-          {errorMessage ? (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-            >
-              <span>{errorMessage}</span>
-              <button
-                type="button"
-                onClick={() => void loadSummary()}
-                className="rounded border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
-              >
-                Retry
-              </button>
-            </div>
-          ) : null}
+      ) : null}
 
-          {/* KPI Cards */}
-          <section
-            aria-label="Operational KPIs"
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5"
+      {/* Running-late Escalation Notice (Top priority if active) */}
+      {lateCount > 0 ? (
+        <div
+          role="region"
+          aria-label="Running-late dispatch notice"
+          className="flex flex-col gap-3 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+        >
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#FCA5A5] bg-white text-[#B91C1C]">
+              <AlertTriangle className="h-4.5 w-4.5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-[#991B1B]">
+                {lateCount} running-late job{lateCount === 1 ? ' requires' : 's require'} dispatcher review
+              </p>
+              <p className="mt-0.5 text-xs text-[#991B1B]/90">
+                Active jobs whose scheduled completion window has elapsed without a dismissal for the current schedule.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/alerts"
+            className="fsd-interactive-btn inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#B91C1C] px-4 text-xs font-semibold text-white hover:bg-[#991B1B]"
           >
-            <div
-              data-testid="kpi-active-jobs"
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <span>Review Late Alerts</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      ) : null}
+
+      {/* KPI Strip */}
+      <section aria-label="Operational KPIs">
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-5">
+          <div
+            data-testid="kpi-active-jobs"
+            className="fsd-surface p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#475569]">
                 Active Jobs
               </p>
-              <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
-                {summary.kpis.activeJobs}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Non-archived, not completed
-              </p>
+              <Briefcase
+                className="h-4 w-4 text-[#1D4ED8]"
+                aria-hidden="true"
+              />
             </div>
+            <p className="tabular-nums mt-3 text-3xl font-bold tracking-tight text-[#0F172A]">
+              {summary.kpis.activeJobs}
+            </p>
+            <p className="mt-1 text-xs text-[#64748B]">Open service queue</p>
+          </div>
 
-            <div
-              data-testid="kpi-unassigned-jobs"
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <div
+            data-testid="kpi-unassigned-jobs"
+            className="fsd-surface p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#475569]">
                 Unassigned Jobs
               </p>
-              <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
-                {summary.kpis.unassignedJobs}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Non-archived in UNASSIGNED
-              </p>
+              <CircleDashed
+                className="h-4 w-4 text-[#64748B]"
+                aria-hidden="true"
+              />
             </div>
+            <p className="tabular-nums mt-3 text-3xl font-bold tracking-tight text-[#0F172A]">
+              {summary.kpis.unassignedJobs}
+            </p>
+            <p className="mt-1 text-xs text-[#64748B]">Awaiting crew match</p>
+          </div>
 
-            <div
-              data-testid="kpi-in-progress"
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <div
+            data-testid="kpi-in-progress"
+            className="fsd-surface p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#475569]">
                 In Progress
               </p>
-              <p className="mt-2 text-3xl font-bold tabular-nums text-cyan-800">
-                {summary.kpis.inProgressJobs}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Non-archived EN_ROUTE or ON_SITE
-              </p>
+              <Truck className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
             </div>
+            <p className="tabular-nums mt-3 text-3xl font-bold tracking-tight text-[#0F766E]">
+              {summary.kpis.inProgressJobs}
+            </p>
+            <p className="mt-1 text-xs text-[#64748B]">
+              En route or on site
+            </p>
+          </div>
 
-            <div
-              data-testid="kpi-completed-today"
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <div
+            data-testid="kpi-completed-today"
+            className="fsd-surface p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#475569]">
                 Completed Today
               </p>
-              <p className="mt-2 text-3xl font-bold tabular-nums text-emerald-700">
-                {summary.kpis.completedToday}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                On {summary.todayDate} ({summary.timezone})
-              </p>
+              <CheckCircle2
+                className="h-4 w-4 text-[#15803D]"
+                aria-hidden="true"
+              />
             </div>
+            <p className="tabular-nums mt-3 text-3xl font-bold tracking-tight text-[#15803D]">
+              {summary.kpis.completedToday}
+            </p>
+            <p className="mt-1 text-xs text-[#64748B]">
+              Finished {summary.todayDate}
+            </p>
+          </div>
 
-            <Link
-              href="/alerts"
-              data-testid="kpi-late-jobs"
-              className={`block rounded-xl border p-4 shadow-sm transition ${
-                summary.kpis.lateJobs > 0
-                  ? 'border-rose-300 bg-rose-50 hover:bg-rose-100/80'
-                  : 'border-slate-200 bg-white hover:bg-slate-50'
-              }`}
-            >
+          <div
+            data-testid="kpi-late-jobs"
+            className={cn(
+              'col-span-2 rounded-xl border p-4 sm:col-span-1 sm:p-5',
+              lateCount > 0
+                ? 'border-[#FCA5A5] bg-[#FEF2F2]'
+                : 'border-[#DCE2EA] bg-white',
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
               <p
-                className={`text-xs font-semibold uppercase tracking-wider ${
-                  summary.kpis.lateJobs > 0 ? 'text-rose-800' : 'text-slate-500'
-                }`}
+                className={cn(
+                  'text-xs font-semibold',
+                  lateCount > 0 ? 'text-[#991B1B]' : 'text-[#475569]',
+                )}
               >
                 Late Jobs
               </p>
-              <p
-                className={`mt-2 text-3xl font-bold tabular-nums ${
-                  summary.kpis.lateJobs > 0 ? 'text-rose-700' : 'text-slate-900'
-                }`}
-              >
-                {summary.kpis.lateJobs}
-              </p>
-              <p
-                className={`mt-1 text-xs ${
-                  summary.kpis.lateJobs > 0 ? 'text-rose-700' : 'text-slate-500'
-                }`}
-              >
-                Undismissed past scheduled end
-              </p>
-            </Link>
-          </section>
+              <AlertTriangle
+                className={cn(
+                  'h-4 w-4',
+                  lateCount > 0 ? 'text-[#B91C1C]' : 'text-[#64748B]',
+                )}
+                aria-hidden="true"
+              />
+            </div>
+            <p
+              className={cn(
+                'tabular-nums mt-3 text-3xl font-bold tracking-tight',
+                lateCount > 0 ? 'text-[#B91C1C]' : 'text-[#0F172A]',
+              )}
+            >
+              {lateCount}
+            </p>
+            <p
+              className={cn(
+                'mt-1 text-xs',
+                lateCount > 0 ? 'text-[#991B1B]' : 'text-[#64748B]',
+              )}
+            >
+              Past scheduled finish
+            </p>
+          </div>
+        </div>
+      </section>
 
-          {/* Late Alert Summary Link */}
-          <section
-            aria-label="Late Alerts Summary"
-            className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
-              summary.kpis.lateJobs > 0
-                ? 'border-rose-200 bg-rose-50 text-rose-950'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-950'
-            }`}
-          >
+      {/* Daily CSV Sheet Control */}
+      <DailyCsvExportControl
+        defaultDate={summary.todayDate || initialDate || fallbackDate}
+        businessTimezone={summary.timezone || businessTimezone}
+      />
+
+      {/* Status Breakdown + Technician Workload */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section
+          aria-labelledby="status-breakdown-heading"
+          className="fsd-surface p-5"
+        >
+          <div className="flex items-baseline justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold">
-                {summary.kpis.lateJobs > 0
-                  ? `${summary.kpis.lateJobs} running-late job${summary.kpis.lateJobs === 1 ? '' : 's'} require dispatcher review`
-                  : 'All active job schedules are currently on track'}
+              <h2
+                id="status-breakdown-heading"
+                className="text-base font-bold text-[#0F172A]"
+              >
+                Status Breakdown
               </h2>
-              <p className="mt-0.5 text-xs opacity-85">
-                Late eligibility checks PostgreSQL time against derived{' '}
-                <code>scheduledStartAt + estimatedDurationMinutes</code> for
-                non-archived, non-completed jobs without a dismissal for the
-                current schedule version.
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Distribution across active operational stages
               </p>
             </div>
-            <Link
-              href="/alerts"
-              className={`shrink-0 rounded-lg px-4 py-2 text-xs font-semibold shadow-sm ${
-                summary.kpis.lateJobs > 0
-                  ? 'bg-rose-700 text-white hover:bg-rose-800'
-                  : 'border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
-              }`}
-            >
-              {summary.kpis.lateJobs > 0 ? 'Review Late Alerts' : 'Open Alerts'}
-            </Link>
-          </section>
-
-          {/* Status Breakdown + Technician Workload */}
-          <div className="grid gap-6 lg:grid-cols-2">
-            {/* Status Breakdown */}
-            <section
-              aria-label="Operational Status Breakdown"
-              className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Status Breakdown
-                </h2>
-                <span className="text-xs text-slate-500">
-                  {totalNonArchived} non-archived job
-                  {totalNonArchived === 1 ? '' : 's'}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Excludes archived jobs across all lifecycle stages.
-              </p>
-
-              {/* Stacked bar */}
-              <div className="mt-4 flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
-                {totalNonArchived > 0
-                  ? summary.statusBreakdown.map((item) => {
-                      if (item.count === 0) {
-                        return null;
-                      }
-                      const pct = (item.count / totalNonArchived) * 100;
-                      return (
-                        <div
-                          key={item.status}
-                          style={{ width: `${pct}%` }}
-                          className={STATUS_META[item.status].barClass}
-                          title={`${STATUS_META[item.status].label}: ${item.count}`}
-                        />
-                      );
-                    })
-                  : null}
-              </div>
-
-              <div className="mt-4 space-y-2.5">
-                {summary.statusBreakdown.map((item) => {
-                  const meta = STATUS_META[item.status];
-                  const pct =
-                    totalNonArchived > 0
-                      ? Math.round((item.count / totalNonArchived) * 100)
-                      : 0;
-
-                  return (
-                    <div
-                      key={item.status}
-                      data-testid={`status-breakdown-${item.status}`}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-sm"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className={`inline-block h-2.5 w-2.5 rounded-full ${meta.barClass}`}
-                        />
-                        <span className="font-medium text-slate-800">
-                          {meta.label}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3 tabular-nums">
-                        <span className="text-xs text-slate-500">{pct}%</span>
-                        <span
-                          className={`min-w-[2.25rem] rounded-md border px-2 py-0.5 text-center text-xs font-semibold ${meta.badgeClass}`}
-                        >
-                          {item.count}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* Technician Workload */}
-            <section
-              aria-label="Technician Workload"
-              className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Technician Workload
-                </h2>
-                <span className="text-xs text-slate-500">
-                  {summary.technicianWorkload.length} active technician
-                  {summary.technicianWorkload.length === 1 ? '' : 's'}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Distinct active assigned jobs per technician (excludes
-                completed and archived jobs).
-              </p>
-
-              {summary.technicianWorkload.length === 0 ? (
-                <div className="mt-6 rounded-lg border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">
-                  No active technicians configured yet.
-                </div>
-              ) : (
-                <div className="mt-4 space-y-3">
-                  {summary.technicianWorkload.map((tech) => {
-                    const widthPct = Math.round(
-                      (tech.activeJobCount / maxTechLoad) * 100,
-                    );
-                    const isElevatedRelative =
-                      tech.activeJobCount > 0 &&
-                      summary.technicianWorkload.length > 1 &&
-                      tech.activeJobCount >= Math.max(2, avgTechLoad * 1.5);
-
-                    return (
-                      <div
-                        key={tech.id}
-                        data-testid={`tech-workload-${tech.id}`}
-                        className="space-y-1.5 rounded-lg border border-slate-100 bg-slate-50/60 p-3"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-sm">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-slate-900">
-                              {tech.name}
-                            </span>
-                            {isElevatedRelative ? (
-                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900">
-                                Highest load
-                              </span>
-                            ) : null}
-                          </div>
-                          <span className="font-semibold tabular-nums text-slate-800">
-                            {tech.activeJobCount} active job
-                            {tech.activeJobCount === 1 ? '' : 's'}
-                          </span>
-                        </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            style={{ width: `${widthPct}%` }}
-                            className={`h-full rounded-full transition-all ${
-                              isElevatedRelative ? 'bg-amber-500' : 'bg-sky-600'
-                            }`}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            <span className="tabular-nums text-xs font-semibold text-[#475569]">
+              {totalNonArchivedJobs} active-record job
+              {totalNonArchivedJobs === 1 ? '' : 's'}
+            </span>
           </div>
 
-          {/* 14-Day Completion Trend */}
-          <section
-            aria-label="14-Day Completion Trend"
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+          <div
+            className="mt-4 flex h-2.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]"
+            aria-hidden="true"
           >
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-baseline sm:justify-between">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  14-Day Completion Trend
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {summary.completionWindow.fromDate} to{' '}
-                  {summary.completionWindow.toDate} ({summary.timezone}) ·
-                  Grouped by job completion timestamp (<code>completedAt</code>)
-                </p>
-              </div>
-              <div className="text-xs font-semibold text-slate-700">
-                14-day total: {total14DayCompletions} completed job
-                {total14DayCompletions === 1 ? '' : 's'}
-              </div>
-            </div>
+            {STATUS_META.map((item) => {
+              const count = statusTotals.get(item.status) ?? 0;
+              if (count === 0 || totalNonArchivedJobs === 0) return null;
+              const pct = (count / totalNonArchivedJobs) * 100;
+              return (
+                <div
+                  key={item.status}
+                  style={{ width: `${pct}%` }}
+                  className={cn('h-full', item.barClass)}
+                />
+              );
+            })}
+          </div>
 
-            <div className="mt-5 overflow-x-auto">
-              <div className="grid min-w-[640px] grid-cols-14 items-end gap-2 border-b border-slate-200 pb-3 pt-4">
-                {summary.completionTrend.map((day) => {
-                  const barHeightPct =
-                    day.count === 0
-                      ? 0
-                      : Math.max(12, Math.round((day.count / maxDailyCompletions) * 100));
-                  const isToday = day.date === summary.todayDate;
+          <ul className="mt-4 space-y-2">
+            {STATUS_META.map((item) => {
+              const count = statusTotals.get(item.status) ?? 0;
+              const pct =
+                totalNonArchivedJobs > 0
+                  ? Math.round((count / totalNonArchivedJobs) * 100)
+                  : 0;
+              const Icon = item.Icon;
 
-                  return (
-                    <div
-                      key={day.date}
-                      data-testid="completion-day-bucket"
-                      data-date={day.date}
-                      data-count={day.count}
-                      title={`${day.date}: ${day.count} completed`}
-                      className="flex flex-col items-center gap-1.5"
+              return (
+                <li
+                  key={item.status}
+                  data-testid={`status-breakdown-${item.status}`}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={cn(
+                        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border',
+                        item.pillClass,
+                      )}
                     >
-                      <span className="text-xs font-semibold tabular-nums text-slate-700">
-                        {day.count}
-                      </span>
-                      <div className="flex h-32 w-full items-end justify-center rounded-md bg-slate-50 px-1 py-1">
-                        <div
-                          style={{ height: `${barHeightPct}%` }}
-                          className={`w-full max-w-[26px] rounded-t transition-all ${
-                            day.count === 0
-                              ? 'h-0 bg-transparent'
-                              : isToday
-                                ? 'bg-emerald-600'
-                                : 'bg-sky-600'
-                          }`}
-                        />
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="truncate text-sm font-medium text-[#0F172A]">
+                      {item.label}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <span className="tabular-nums text-xs font-medium text-[#64748B]">
+                      {pct}%
+                    </span>
+                    <span
+                      className={cn(
+                        'tabular-nums min-w-[2.25rem] rounded-md border px-2 py-0.5 text-center font-mono text-xs font-semibold',
+                        item.pillClass,
+                      )}
+                    >
+                      {count}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        <section
+          aria-labelledby="tech-workload-heading"
+          className="fsd-surface p-5"
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <div>
+              <h2
+                id="tech-workload-heading"
+                className="text-base font-bold text-[#0F172A]"
+              >
+                Technician Workload
+              </h2>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Open assigned visits per active technician
+              </p>
+            </div>
+            <span className="tabular-nums text-xs font-semibold text-[#475569]">
+              {summary.technicianWorkload.length} active technician
+              {summary.technicianWorkload.length === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          {summary.technicianWorkload.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-8 text-center text-sm text-[#64748B]">
+              No active technicians found.
+            </div>
+          ) : (
+            <ul className="mt-4 space-y-2.5">
+              {summary.technicianWorkload.map((tech) => {
+                const widthPct =
+                  tech.activeJobCount > 0
+                    ? Math.max(
+                        8,
+                        Math.round(
+                          (tech.activeJobCount / maxWorkloadCount) * 100,
+                        ),
+                      )
+                    : 0;
+                const isPeak =
+                  tech.activeJobCount > 0 &&
+                  tech.activeJobCount === maxWorkloadCount;
+
+                return (
+                  <li
+                    key={tech.id}
+                    data-testid={`tech-workload-${tech.id}`}
+                    className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-[#0F172A]">
+                          {tech.name}
+                        </span>
+                        {isPeak ? (
+                          <span className="shrink-0 rounded border border-[#FDE68A] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#B45309]">
+                            Highest Load
+                          </span>
+                        ) : null}
                       </div>
-                      <span
-                        className={`text-[11px] tabular-nums ${
-                          isToday
-                            ? 'font-bold text-emerald-700'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        {shortMonthDay(day.date)}
+                      <span className="tabular-nums shrink-0 text-xs font-semibold text-[#475569]">
+                        {tech.activeJobCount} active job
+                        {tech.activeJobCount === 1 ? '' : 's'}
                       </span>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                      <div
+                        style={{ width: `${widthPct}%` }}
+                        className={cn(
+                          'h-full rounded-full transition-[width] duration-300',
+                          isPeak ? 'bg-[#D97706]' : 'bg-[#1D4ED8]',
+                        )}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
 
-            {total14DayCompletions === 0 ? (
-              <p className="mt-3 text-xs text-slate-500">
-                No jobs completed in this 14-day window yet.
-              </p>
+      {/* Responsive 14-Day Completion Trend (7x2 on mobile, 14x1 on md+) */}
+      <section
+        aria-labelledby="completion-trend-heading"
+        className="fsd-surface p-5"
+      >
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2
+              id="completion-trend-heading"
+              className="text-base font-bold text-[#0F172A]"
+            >
+              14-Day Completion Trend
+            </h2>
+            <p className="mt-0.5 text-xs text-[#64748B]">
+              {summary.completionTrend[0]?.date} to{' '}
+              {
+                summary.completionTrend[summary.completionTrend.length - 1]
+                  ?.date
+              }{' '}
+              ({summary.timezone || businessTimezone})
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            {selectedBucket ? (
+              <span className="tabular-nums rounded-md border border-[#DCE2EA] bg-[#F8FAFC] px-2.5 py-1 font-medium text-[#334155]">
+                Selected{' '}
+                <strong className="font-mono text-[#0F172A]">
+                  {selectedBucket.date}
+                </strong>
+                : {selectedBucket.count} completed
+              </span>
             ) : null}
-          </section>
-        </>
-      ) : null}
+            <span className="tabular-nums font-semibold text-[#0F172A]">
+              14-day total: {total14DayCompleted}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-7 gap-2 md:grid-cols-14">
+          {summary.completionTrend.map((bucket) => {
+            const heightPct =
+              bucket.count > 0
+                ? Math.max(
+                    16,
+                    Math.round((bucket.count / maxDailyCompleted) * 100),
+                  )
+                : 0;
+            const isToday = bucket.date === summary.todayDate;
+            const isFocused = selectedBucket?.date === bucket.date;
+
+            return (
+              <button
+                key={bucket.date}
+                type="button"
+                data-testid="completion-day-bucket"
+                data-date={bucket.date}
+                data-count={String(bucket.count)}
+                onClick={() => setFocusedBucketDate(bucket.date)}
+                onFocus={() => setFocusedBucketDate(bucket.date)}
+                aria-label={`${bucket.date}: ${bucket.count} completed job${bucket.count === 1 ? '' : 's'}`}
+                className={cn(
+                  'group flex flex-col items-center rounded-lg p-1 text-center transition-colors focus-visible:outline-2',
+                  isFocused
+                    ? 'bg-[#EFF6FF] ring-1 ring-[#BFDBFE]'
+                    : 'hover:bg-[#F8FAFC]',
+                )}
+              >
+                <span className="tabular-nums font-mono text-[11px] font-semibold text-[#334155]">
+                  {bucket.count}
+                </span>
+                <div className="mt-1.5 flex h-24 w-full items-end justify-center rounded-md bg-[#F1F5F9] p-1">
+                  {bucket.count > 0 ? (
+                    <div
+                      style={{ height: `${heightPct}%` }}
+                      className={cn(
+                        'w-full max-w-6 rounded-sm transition-[height,background-color] duration-300',
+                        isToday
+                          ? 'bg-[#15803D]'
+                          : 'bg-[#1D4ED8] group-hover:bg-[#1E40AF]',
+                      )}
+                    />
+                  ) : (
+                    <div className="h-1 w-4 rounded-full bg-[#CBD5E1]" />
+                  )}
+                </div>
+                <span
+                  className={cn(
+                    'tabular-nums mt-1.5 font-mono text-[10px]',
+                    isToday
+                      ? 'font-bold text-[#15803D]'
+                      : 'text-[#64748B]',
+                  )}
+                >
+                  {bucket.date.slice(5)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }

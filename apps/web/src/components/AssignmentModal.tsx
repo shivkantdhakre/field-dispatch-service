@@ -1,573 +1,521 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  formatDateTimeInBusinessTz,
-  formatScheduledWindow,
-} from '@/lib/datetime';
+  ArrowLeftRight,
+  CheckCircle2,
+  Search,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  ConflictAlert,
+  extractConflictDetails,
+} from '@/components/ConflictAlert';
+import { StatusBadge, shortJobRef } from '@/components/JobBadges';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { ModalDialog } from '@/components/ui/ModalDialog';
+import { Select } from '@/components/ui/Select';
+import { formatDateTimeInBusinessTz, formatScheduledWindow } from '@/lib/datetime';
 import type {
   ActiveTechnicianSummary,
-  ApiErrorBody,
+  AssignedTechnicianSummary,
   JobRecord,
+  ScheduleConflictDetail,
 } from '@/lib/types';
-import { ConflictAlert, extractErrorMessage } from './ConflictAlert';
-import { StatusBadge, shortJobRef } from './JobBadges';
-
-interface AssignmentModalProps {
-  job: JobRecord;
-  businessTimezone: string;
-  onClose: () => void;
-  onJobUpdated: (updatedJob: JobRecord) => void;
-}
 
 export function AssignmentModal({
   job: initialJob,
   businessTimezone,
   onClose,
   onJobUpdated,
-}: AssignmentModalProps) {
+}: {
+  job: JobRecord;
+  businessTimezone: string;
+  onClose: () => void;
+  onJobUpdated: (updatedJob: JobRecord) => void;
+}) {
   const [job, setJob] = useState<JobRecord>(initialJob);
   const [technicians, setTechnicians] = useState<ActiveTechnicianSummary[]>([]);
   const [isLoadingTechs, setIsLoadingTechs] = useState(true);
   const [techLoadError, setTechLoadError] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedTechId, setSelectedTechId] = useState('');
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTechnicianId, setSelectedTechnicianId] = useState('');
-
-  const [reassigningAssignmentId, setReassigningAssignmentId] = useState<
+  const [replacingAssignmentId, setReplacingAssignmentId] = useState<
     string | null
   >(null);
-  const [replacementTechnicianId, setReplacementTechnicianId] = useState('');
-  const [confirmRemoveAssignmentId, setConfirmRemoveAssignmentId] = useState<
+  const [replacementTechId, setReplacementTechId] = useState('');
+  const [removingAssignmentId, setRemovingAssignmentId] = useState<
     string | null
   >(null);
 
-  const [isMutating, setIsMutating] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [actionError, setActionError] = useState<ApiErrorBody | string | null>(
-    null,
-  );
-  const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [errorData, setErrorData] = useState<{
+    message: string;
+    conflicts: ScheduleConflictDetail[];
+  } | null>(null);
 
   useEffect(() => {
     setJob(initialJob);
   }, [initialJob]);
 
-  const loadTechnicians = useCallback(async () => {
-    setIsLoadingTechs(true);
-    setTechLoadError(null);
-    try {
-      const response = await fetch('/api/technicians', { cache: 'no-store' });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        throw new Error(
-          extractErrorMessage(body, 'Failed to load active technicians'),
-        );
+  useEffect(() => {
+    let active = true;
+    const loadTechnicians = async () => {
+      setIsLoadingTechs(true);
+      setTechLoadError(null);
+      try {
+        const res = await fetch('/api/technicians', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error('Unable to load active technicians.');
+        }
+        const data = (await res.json()) as ActiveTechnicianSummary[];
+        if (active) {
+          setTechnicians(data);
+        }
+      } catch (err) {
+        if (active) {
+          setTechLoadError(
+            err instanceof Error ? err.message : 'Failed to load technicians.',
+          );
+        }
+      } finally {
+        if (active) {
+          setIsLoadingTechs(false);
+        }
       }
-      const list = (await response.json()) as ActiveTechnicianSummary[];
-      setTechnicians(list);
-    } catch (error) {
-      setTechLoadError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load active technicians',
-      );
-    } finally {
-      setIsLoadingTechs(false);
-    }
+    };
+    void loadTechnicians();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useEffect(() => {
-    void loadTechnicians();
-  }, [loadTechnicians]);
-
-  const assignedTechIds = useMemo(
-    () => new Set(job.assignedTechnicians.map((tech) => tech.id)),
+  const assignedIds = useMemo(
+    () => new Set(job.assignedTechnicians.map((t) => t.id)),
     [job.assignedTechnicians],
   );
 
-  const availableTechnicians = useMemo(
-    () => technicians.filter((tech) => !assignedTechIds.has(tech.id)),
-    [technicians, assignedTechIds],
-  );
+  const availableForAdd = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return technicians.filter((tech) => {
+      if (assignedIds.has(tech.id)) return false;
+      if (!query) return true;
+      return (
+        tech.name.toLowerCase().includes(query) ||
+        tech.email.toLowerCase().includes(query)
+      );
+    });
+  }, [technicians, assignedIds, searchTerm]);
 
-  const filteredAddTechnicians = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
-      return technicians;
-    }
-    return technicians.filter(
-      (tech) =>
-        tech.name.toLowerCase().includes(q) ||
-        tech.email.toLowerCase().includes(q),
-    );
-  }, [technicians, searchQuery]);
-
-  useEffect(() => {
-    if (
-      selectedTechnicianId &&
-      (!availableTechnicians.some((t) => t.id === selectedTechnicianId) ||
-        !filteredAddTechnicians.some((t) => t.id === selectedTechnicianId))
-    ) {
-      setSelectedTechnicianId('');
-    }
-  }, [availableTechnicians, filteredAddTechnicians, selectedTechnicianId]);
-
-  const isLockedJob = job.archivedAt !== null || job.status === 'COMPLETED';
-  const isLastTechInProgress =
-    job.assignedTechnicians.length === 1 &&
-    (job.status === 'EN_ROUTE' || job.status === 'ON_SITE');
-
-  async function refreshLatestJob() {
+  const refreshJob = async () => {
     setIsRefreshing(true);
     try {
-      const response = await fetch(`/api/jobs/${job.id}`, {
-        cache: 'no-store',
-      });
+      const response = await fetch(`/api/jobs/${job.id}`, { cache: 'no-store' });
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        setActionError(
-          extractErrorMessage(body, 'Failed to refresh job details'),
-        );
+        setErrorData({
+          message: 'Unable to refresh job details right now.',
+          conflicts: [],
+        });
         return;
       }
-      const fresh = (await response.json()) as JobRecord;
-      setJob(fresh);
-      onJobUpdated(fresh);
-      setActionError(null);
-      setStatusFeedback('Refreshed latest job assignments from server.');
+      const latest = (await response.json()) as JobRecord;
+      setJob(latest);
+      onJobUpdated(latest);
+      setErrorData(null);
+      setSuccessMessage('Job state refreshed.');
     } catch {
-      setActionError('Network error while refreshing job.');
+      setErrorData({
+        message: 'Network error while refreshing job state.',
+        conflicts: [],
+      });
     } finally {
       setIsRefreshing(false);
     }
-  }
+  };
 
-  async function handleAssign(event: React.FormEvent) {
-    event.preventDefault();
-    if (!selectedTechnicianId || isMutating || isLockedJob) {
-      return;
-    }
-
-    setActionError(null);
-    setStatusFeedback(null);
-    setIsMutating(true);
-
+  const handleAssign = async () => {
+    if (!selectedTechId) return;
+    setIsSubmitting(true);
+    setErrorData(null);
+    setSuccessMessage(null);
     try {
       const response = await fetch(`/api/jobs/${job.id}/assignments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ technicianId: selectedTechnicianId }),
+        body: JSON.stringify({ technicianId: selectedTechId }),
       });
-
-      const body = (await response.json().catch(() => null)) as
-        | JobRecord
-        | ApiErrorBody
-        | null;
-
+      const payload = (await response.json().catch(() => null)) as unknown;
       if (!response.ok) {
-        setActionError(
-          (body as ApiErrorBody | null) ?? 'Failed to assign technician.',
-        );
+        setErrorData(extractConflictDetails(payload));
         return;
       }
-
-      const updated = body as JobRecord;
+      const updated = payload as JobRecord;
       setJob(updated);
       onJobUpdated(updated);
-      setSelectedTechnicianId('');
-      setStatusFeedback('Technician assigned successfully.');
+      setSelectedTechId('');
+      setSuccessMessage('Technician assigned successfully.');
+      toast.success('Technician assigned.');
     } catch {
-      setActionError('Network error while assigning technician.');
+      setErrorData({
+        message: 'Network error while assigning technician.',
+        conflicts: [],
+      });
     } finally {
-      setIsMutating(false);
+      setIsSubmitting(false);
     }
-  }
+  };
 
-  async function handleRemove(assignmentId: string) {
-    if (isMutating || isLockedJob) {
-      return;
-    }
-
-    setActionError(null);
-    setStatusFeedback(null);
-    setIsMutating(true);
-
+  const handleConfirmReplace = async (assignment: AssignedTechnicianSummary) => {
+    if (!replacementTechId || !assignment.assignmentId) return;
+    setIsSubmitting(true);
+    setErrorData(null);
+    setSuccessMessage(null);
     try {
       const response = await fetch(
-        `/api/jobs/${job.id}/assignments/${assignmentId}`,
-        {
-          method: 'DELETE',
-        },
-      );
-
-      const body = (await response.json().catch(() => null)) as
-        | JobRecord
-        | ApiErrorBody
-        | null;
-
-      if (!response.ok) {
-        setActionError(
-          (body as ApiErrorBody | null) ?? 'Failed to unassign technician.',
-        );
-        return;
-      }
-
-      const updated = body as JobRecord;
-      setJob(updated);
-      onJobUpdated(updated);
-      setConfirmRemoveAssignmentId(null);
-      setStatusFeedback('Technician unassigned successfully.');
-    } catch {
-      setActionError('Network error while removing assignment.');
-    } finally {
-      setIsMutating(false);
-    }
-  }
-
-  async function handleReassign(assignmentId: string) {
-    if (!replacementTechnicianId || isMutating || isLockedJob) {
-      return;
-    }
-
-    setActionError(null);
-    setStatusFeedback(null);
-    setIsMutating(true);
-
-    try {
-      const response = await fetch(
-        `/api/jobs/${job.id}/assignments/${assignmentId}`,
+        `/api/jobs/${job.id}/assignments/${assignment.assignmentId}`,
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ technicianId: replacementTechnicianId }),
+          body: JSON.stringify({ technicianId: replacementTechId }),
         },
       );
-
-      const body = (await response.json().catch(() => null)) as
-        | JobRecord
-        | ApiErrorBody
-        | null;
-
+      const payload = (await response.json().catch(() => null)) as unknown;
       if (!response.ok) {
-        setActionError(
-          (body as ApiErrorBody | null) ?? 'Failed to reassign technician.',
-        );
+        setErrorData(extractConflictDetails(payload));
         return;
       }
-
-      const updated = body as JobRecord;
+      const updated = payload as JobRecord;
       setJob(updated);
       onJobUpdated(updated);
-      setReassigningAssignmentId(null);
-      setReplacementTechnicianId('');
-      setStatusFeedback('Technician reassigned atomically.');
+      setReplacingAssignmentId(null);
+      setReplacementTechId('');
+      setSuccessMessage('Technician reassigned atomically.');
+      toast.success('Technician reassigned.');
     } catch {
-      setActionError('Network error while reassigning technician.');
+      setErrorData({
+        message: 'Network error while replacing technician.',
+        conflicts: [],
+      });
     } finally {
-      setIsMutating(false);
+      setIsSubmitting(false);
     }
-  }
+  };
+
+  const handleConfirmRemove = async (assignment: AssignedTechnicianSummary) => {
+    if (!assignment.assignmentId) return;
+    setIsSubmitting(true);
+    setErrorData(null);
+    setSuccessMessage(null);
+    try {
+      const response = await fetch(
+        `/api/jobs/${job.id}/assignments/${assignment.assignmentId}`,
+        { method: 'DELETE' },
+      );
+      const payload = (await response.json().catch(() => null)) as unknown;
+      if (!response.ok) {
+        setErrorData(extractConflictDetails(payload));
+        return;
+      }
+      const updated = payload as JobRecord;
+      setJob(updated);
+      onJobUpdated(updated);
+      setRemovingAssignmentId(null);
+      setSuccessMessage('Technician unassigned successfully.');
+      toast.success('Technician removed from job.');
+    } catch {
+      setErrorData({
+        message: 'Network error while unassigning technician.',
+        conflicts: [],
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const replacementCandidates = (currentTechId: string) =>
+    technicians.filter(
+      (tech) =>
+        tech.id !== currentTechId &&
+        (!assignedIds.has(tech.id) || tech.id === currentTechId),
+    );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="assignment-modal-title"
+    <ModalDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !isSubmitting) onClose();
+      }}
+      ariaLabel="Manage technician assignments"
+      title="Manage Technician Assignments"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-start justify-between border-b border-slate-200 px-6 py-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs font-semibold text-slate-500">
-                {shortJobRef(job.id)}
-              </span>
-              <StatusBadge status={job.status} />
-            </div>
-            <h2
-              id="assignment-modal-title"
-              className="mt-1 text-lg font-bold text-slate-900"
-            >
-              Manage Technician Assignments
-            </h2>
-            <p className="text-sm text-slate-600">
-              {job.customerName} ·{' '}
-              {formatScheduledWindow(
-                job.scheduledStartAt,
-                job.estimatedDurationMinutes,
-                businessTimezone,
-              )}
-            </p>
+      <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-[#DCE2EA] bg-white px-6 py-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs font-semibold text-[#64748B]">
+              {shortJobRef(job.id)}
+            </span>
+            <StatusBadge status={job.status} />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-          >
-            Close
-          </button>
+          <h2 className="mt-1.5 text-lg font-bold text-[#0F172A]">
+            Manage Technician Assignments
+          </h2>
+          <p className="tabular-nums mt-0.5 text-xs text-[#475569]">
+            {job.customerName} ·{' '}
+            {formatScheduledWindow(
+              job.scheduledStartAt,
+              job.estimatedDurationMinutes,
+              businessTimezone,
+            )}
+          </p>
         </div>
 
-        <div className="space-y-5 p-6">
-          {actionError ? (
-            <ConflictAlert
-              error={actionError}
-              businessTimezone={businessTimezone}
-              onRefresh={() => void refreshLatestJob()}
-              isRefreshing={isRefreshing}
-            />
-          ) : null}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={isSubmitting}
+          onClick={onClose}
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Close</span>
+        </Button>
+      </div>
 
-          {statusFeedback ? (
-            <div
-              role="status"
-              className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800"
-            >
-              {statusFeedback}
-            </div>
-          ) : null}
+      <div className="space-y-6 p-6">
+        {errorData ? (
+          <ConflictAlert
+            title={
+              errorData.conflicts.length > 0
+                ? 'Scheduling Conflict'
+                : 'Assignment Error'
+            }
+            errorData={errorData}
+            businessTimezone={businessTimezone}
+            onRefreshJob={() => void refreshJob()}
+            isRefreshing={isRefreshing}
+          />
+        ) : null}
 
-          {isLockedJob ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              {job.archivedAt
-                ? 'Archived jobs cannot have technician assignments modified until restored.'
-                : 'Completed jobs cannot have technician assignments modified.'}
-            </div>
-          ) : null}
+        {successMessage ? (
+          <div className="flex items-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 text-sm font-medium text-[#15803D]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{successMessage}</span>
+          </div>
+        ) : null}
 
-          {/* Current active assignments */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Assigned Technicians ({job.assignedTechnicians.length})
-              </h3>
-              {isLastTechInProgress ? (
-                <span className="text-xs font-medium text-amber-700">
-                  In-progress job: replace rather than leaving 0 technicians
-                </span>
-              ) : null}
-            </div>
+        <div>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+            Assigned Technicians ({job.assignedTechnicians.length})
+          </h3>
 
-            {job.assignedTechnicians.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm text-slate-500">
-                No technicians currently assigned. Job status is Unassigned.
-              </div>
-            ) : (
-              <ul className="space-y-2.5">
-                {job.assignedTechnicians.map((tech) => {
-                  const isReassigning =
-                    reassigningAssignmentId === tech.assignmentId;
-                  const isConfirmingRemove =
-                    confirmRemoveAssignmentId === tech.assignmentId;
+          {job.assignedTechnicians.length === 0 ? (
+            <p className="mt-2.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#64748B]">
+              No technicians currently assigned. Job status is Unassigned.
+            </p>
+          ) : (
+            <ul className="mt-2.5 space-y-2.5">
+              {job.assignedTechnicians.map((tech) => {
+                const isReplacing =
+                  replacingAssignmentId === tech.assignmentId;
+                const isRemoving = removingAssignmentId === tech.assignmentId;
+                const candidates = replacementCandidates(tech.id);
 
-                  return (
-                    <li
-                      key={tech.assignmentId}
-                      className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900">
-                            {tech.name}
-                          </p>
-                          <p className="text-xs text-slate-500">
+                return (
+                  <li
+                    key={tech.assignmentId || tech.id}
+                    className="rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[#0F172A]">
+                          {tech.name}
+                        </p>
+                        {tech.assignedAt ? (
+                          <p className="tabular-nums text-xs text-[#64748B]">
                             Assigned{' '}
                             {formatDateTimeInBusinessTz(
                               tech.assignedAt,
                               businessTimezone,
                             )}
                           </p>
-                        </div>
-
-                        {!isLockedJob ? (
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={isMutating}
-                              onClick={() => {
-                                setConfirmRemoveAssignmentId(null);
-                                setActionError(null);
-                                setReassigningAssignmentId(
-                                  isReassigning ? null : tech.assignmentId,
-                                );
-                                setReplacementTechnicianId('');
-                              }}
-                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                            >
-                              {isReassigning ? 'Cancel Replace' : 'Replace'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isMutating}
-                              onClick={() => {
-                                setReassigningAssignmentId(null);
-                                setActionError(null);
-                                setConfirmRemoveAssignmentId(
-                                  isConfirmingRemove ? null : tech.assignmentId,
-                                );
-                              }}
-                              className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                            >
-                              {isConfirmingRemove ? 'Cancel' : 'Remove'}
-                            </button>
-                          </div>
                         ) : null}
                       </div>
 
-                      {isReassigning ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
-                          <select
+                      {tech.assignmentId ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            disabled={isSubmitting}
+                            onClick={() => {
+                              setRemovingAssignmentId(null);
+                              if (isReplacing) {
+                                setReplacingAssignmentId(null);
+                                setReplacementTechId('');
+                              } else {
+                                setReplacingAssignmentId(tech.assignmentId);
+                                setReplacementTechId('');
+                              }
+                            }}
+                          >
+                            <ArrowLeftRight
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                            <span>{isReplacing ? 'Cancel' : 'Replace'}</span>
+                          </Button>
+                          <Button
+                            variant="dangerOutline"
+                            size="xs"
+                            disabled={isSubmitting}
+                            onClick={() => {
+                              setReplacingAssignmentId(null);
+                              setRemovingAssignmentId(
+                                isRemoving ? null : tech.assignmentId,
+                              );
+                            }}
+                            className="bg-white"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            <span>Remove</span>
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {isReplacing ? (
+                      <div className="mt-3 flex flex-col gap-2 border-t border-[#E2E8F0] pt-3 sm:flex-row sm:items-center">
+                        <div className="min-w-0 flex-1">
+                          <Select
                             aria-label={`Replacement technician for ${tech.name}`}
-                            value={replacementTechnicianId}
+                            value={replacementTechId}
                             onChange={(e) =>
-                              setReplacementTechnicianId(e.target.value)
+                              setReplacementTechId(e.target.value)
                             }
-                            disabled={isMutating || availableTechnicians.length === 0}
-                            className="min-w-[220px] flex-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-sky-600 focus:outline-none"
+                            disabled={isSubmitting}
+                            className="h-9 text-xs"
                           >
                             <option value="">
-                              {availableTechnicians.length === 0
-                                ? 'No other active technician accounts to select'
-                                : 'Select replacement technician...'}
+                              Select replacement technician…
                             </option>
-                            {availableTechnicians.map((candidate) => (
+                            {candidates.map((candidate) => (
                               <option key={candidate.id} value={candidate.id}>
                                 {candidate.name} ({candidate.email})
                               </option>
                             ))}
-                          </select>
-                          <button
-                            type="button"
-                            disabled={!replacementTechnicianId || isMutating}
-                            onClick={() =>
-                              void handleReassign(tech.assignmentId)
-                            }
-                            className="rounded-md bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {isMutating ? 'Replacing...' : 'Confirm Replace'}
-                          </button>
+                          </Select>
                         </div>
-                      ) : null}
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={isSubmitting || !replacementTechId}
+                          onClick={() => void handleConfirmReplace(tech)}
+                        >
+                          Confirm Replace
+                        </Button>
+                      </div>
+                    ) : null}
 
-                      {isConfirmingRemove ? (
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rose-200 bg-rose-50/70 p-2.5 text-xs text-rose-900">
-                          <span>
-                            {job.assignedTechnicians.length === 1 &&
-                            job.status === 'ASSIGNED'
-                              ? 'Removing the last technician will revert this job to Unassigned.'
-                              : isLastTechInProgress
-                                ? 'This job is in progress. Removing the last technician will be refused unless replaced.'
-                                : `Remove ${tech.name} from this job?`}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={isMutating}
-                            onClick={() =>
-                              void handleRemove(tech.assignmentId)
-                            }
-                            className="rounded-md bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+                    {isRemoving ? (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#FECACA] bg-[#FEF2F2] p-2.5 rounded-lg text-xs text-[#991B1B]">
+                        <span className="font-medium">
+                          Unassign {tech.name} from this job?
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            disabled={isSubmitting}
+                            onClick={() => setRemovingAssignmentId(null)}
                           >
-                            {isMutating ? 'Removing...' : 'Confirm Remove'}
-                          </button>
+                            Cancel
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="xs"
+                            disabled={isSubmitting}
+                            onClick={() => void handleConfirmRemove(tech)}
+                          >
+                            Confirm Remove
+                          </Button>
                         </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
 
-          {/* Add technician */}
-          {!isLockedJob ? (
-            <form
-              onSubmit={handleAssign}
-              className="space-y-3 border-t border-slate-200 pt-5"
-            >
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Add Technician
-              </h3>
+        <div className="border-t border-[#E2E8F0] pt-5">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+            Add Technician
+          </h3>
 
-              {techLoadError ? (
-                <div className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                  <span>{techLoadError}</span>
-                  <button
-                    type="button"
-                    onClick={() => void loadTechnicians()}
-                    className="font-semibold underline"
+          {techLoadError ? (
+            <p className="mt-2 text-sm text-[#B91C1C]">{techLoadError}</p>
+          ) : (
+            <div className="mt-2.5 space-y-3">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  aria-label="Filter technicians"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Filter technicians by name or email…"
+                  disabled={isLoadingTechs}
+                  className="pl-9"
+                />
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="min-w-0 flex-1">
+                  <Select
+                    aria-label="Select technician to assign"
+                    value={selectedTechId}
+                    onChange={(e) => setSelectedTechId(e.target.value)}
+                    disabled={isLoadingTechs || isSubmitting}
                   >
-                    Retry
-                  </button>
-                </div>
-              ) : isLoadingTechs ? (
-                <p className="text-sm text-slate-500">
-                  Loading active technicians...
-                </p>
-              ) : technicians.length === 0 ? (
-                <p className="text-sm text-slate-500">
-                  No active technician accounts found in the system.
-                </p>
-              ) : (
-                <>
-                  <div>
-                    <label
-                      htmlFor="technician-search"
-                      className="sr-only"
-                    >
-                      Search technicians
-                    </label>
-                    <input
-                      id="technician-search"
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter technicians by name or email..."
-                      className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <select
-                      aria-label="Select technician to assign"
-                      value={selectedTechnicianId}
-                      onChange={(e) => setSelectedTechnicianId(e.target.value)}
-                      disabled={isMutating}
-                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                    >
-                      <option value="">
-                        {availableTechnicians.length === 0
-                          ? 'All active technicians are already assigned'
-                          : 'Choose an active technician...'}
+                    <option value="">
+                      {isLoadingTechs
+                        ? 'Loading active technicians…'
+                        : availableForAdd.length === 0
+                          ? 'No matching unassigned technicians'
+                          : 'Choose an active technician…'}
+                    </option>
+                    {availableForAdd.map((tech) => (
+                      <option key={tech.id} value={tech.id}>
+                        {tech.name} ({tech.email})
                       </option>
-                      {filteredAddTechnicians.map((tech) => {
-                        const alreadyAssigned = assignedTechIds.has(tech.id);
-                        return (
-                          <option
-                            key={tech.id}
-                            value={tech.id}
-                            disabled={alreadyAssigned}
-                          >
-                            {tech.name} ({tech.email})
-                            {alreadyAssigned ? ' — Already assigned' : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-                    <button
-                      type="submit"
-                      disabled={!selectedTechnicianId || isMutating}
-                      className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isMutating ? 'Assigning...' : 'Assign Technician'}
-                    </button>
-                  </div>
-                </>
-              )}
-            </form>
-          ) : null}
+                    ))}
+                  </Select>
+                </div>
+
+                <Button
+                  variant="dark"
+                  size="md"
+                  disabled={isSubmitting || isLoadingTechs || !selectedTechId}
+                  onClick={() => void handleAssign()}
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  <span>Assign Technician</span>
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }
