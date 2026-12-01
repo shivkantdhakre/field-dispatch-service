@@ -184,3 +184,25 @@ Requested targeted fix for migration atomicity in `20261201030000_add_job_event_
 
 ### What was corrected & manually verified
 - **PostgreSQL `psql` execution & dev DB checksum sync:** Inspected row counts across every table in `field_service_dispatch` (`users: 2` seed accounts only, `0` rows across `jobs`, `job_assignments`, `job_events`, `part_usages`, `late_alert_dismissals`, and `login_rate_limits`), verified zero staging/prod targets exist, tested failure-path rollback and fresh pre-Session-3.1 migration via `psql -v ON_ERROR_STOP=1` and `prisma migrate deploy` against isolated `field_service_dispatch_test` (`dispatch_test`), then recreated disposable `field_service_dispatch` cleanly via `prisma migrate reset --force --skip-seed` + `pnpm prisma:seed` (zero manual edits to `_prisma_migrations`) so both DBs share matching checksum `62fbdd328ef3...` (`prisma migrate dev` in sync). Also ran the full local Prisma, TypeScript, lint, build, backend Jest (`pnpm test`: **10 suites, 78 tests**), and Playwright Chromium (`pnpm --filter web test:e2e`: **1 passed**) suite (note: no `.github` CI workflow exists in the repo, so verification remains local).
+
+---
+
+## 10. Session 4 — Job Lifecycle, Parts Used, Notes & Immutable Timeline
+
+### Prompt
+Requested complete Session 4 implementation end-to-end against real PostgreSQL and live Next.js/NestJS without starting Session 5–6 features:
+1. Verify baseline (`main` at `8036a8447494a9f59d2b89a6fe9e7c72459812fb`), existing modules, and dev/test migration checksum parity without touching the development database.
+2. Implement forward-only lifecycle transitions (`PATCH /jobs/:jobId/status`) for actively assigned technicians with `expectedUpdatedAt` `409` checks, job-then-technician locking during completion, and `STATUS_CHANGED`/`JOB_COMPLETED` events via `JobEventService`.
+3. Implement decimal-safe `PartUsage` recording & bounded listing (`POST/GET /jobs/:jobId/parts`), completion gate (`completionNote` + `>= 1` part), and atomic `PART_RECORDED` events.
+4. Implement immutable notes (`POST /jobs/:jobId/notes` using `NOTE_ADDED`) and paginated `eventSequence DESC` timeline (`GET /jobs/:jobId/events`) with `404` technician concealment.
+5. Implement explicit Next.js BFF routes, `/jobs/[id]` lifecycle/parts/notes/timeline UI, Jest/PG concurrency tests, Playwright Chromium tests, updated docs + `SUBMISSION.md`, and incremental pushed commits.
+
+### What was generated / changed
+- **Backend (`apps/api/src/`):** Added `job-access.helper.ts`, `TransitionJobStatusDto`, `JobsService.transitionStatus()` + `PATCH /jobs/:id/status`, `PartsModule` (`PartsController`, `PartsService`, DTOs for `POST/GET /jobs/:jobId/parts`), and `JobEventsController` + `JobEventService.addNote()` / `listJobEvents()` (`POST /jobs/:jobId/notes`, `GET /jobs/:jobId/events`) registered in `AppModule`. Zero schema migrations required.
+- **BFF & Frontend (`apps/web/src/`):** Added `readJsonObjectBody` in `lib/bff.ts`, Session 4 types in `lib/types.ts`, 4 explicit BFF routes under `app/api/jobs/[id]/{status,parts,notes,events}/route.ts`, `JobLifecyclePanel`, `JobPartsPanel`, `JobNotesPanel`, `JobTimelinePanel`, wired into `JobDetailClient`, and updated `MyJobsClient`, `AppShell`, and `/dashboard`.
+- **Tests & Docs:** Added `apps/api/test/session4-lifecycle-parts-events.e2e-spec.ts` and `apps/web/e2e/session4-browser.spec.ts`; updated `docs/*.md` and `SUBMISSION.md`.
+
+### What was corrected & manually verified
+- **Next.js App Router dynamic slug constraint:** Reused the existing `/api/jobs/[id]` directory for `status`, `parts`, `notes`, and `events` BFF routes so Next.js 15 builds cleanly without conflicting `[id]` vs `[jobId]` sibling slugs.
+- **Playwright strict-mode `<li>` isolation & port cleanup:** Built `JobNotesPanel` and `JobTimelinePanel` with `<article>` elements (avoiding `<li>` collisions with Session 3's `page.locator('li', { hasText: 'Arjun Nair' })`) and added `waitForPortFree` + `stopProcessAndWait` in `session4-browser.spec.ts` so sequential Playwright specs start cleanly on ports `3100`/`3101`.
+- **Verification results:** Verified `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` (11 suites, 88 tests passing), and `pnpm --filter web test:e2e` (2 Playwright Chromium specs passing).

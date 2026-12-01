@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, and 3.1. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, 3.1, 3.2, and 4. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
 
 ---
 
@@ -260,3 +260,35 @@ This log records the real architectural, security, and database decisions made a
 - **Rejected:** Ordering by `(created_at, id)` alone (since events in one transaction can share timestamps and random UUIDs do not reflect insertion order), sleeping between inserts, relying on millisecond timestamp differences, process-local JS counters, or a single global cross-job PostgreSQL `SEQUENCE`.
 - **Why:** Atomic increment-and-return on the parent `jobs` row serializes concurrent event allocations per job across scaled API replicas, assigns consecutive sequences to multi-event transactions (such as `TECHNICIAN_UNASSIGNED` followed by `TECHNICIAN_ASSIGNED` in atomic reassignment), rolls back cleanly if event insertion fails, and avoids unnecessary cross-job contention from a global sequence.
 - **Historical migration limitation & trade-off:** Migration `20261201030000_add_job_event_sequence` wraps all operations inside explicit PostgreSQL `BEGIN;` and `COMMIT;` transaction boundaries so that temporarily disabling `trg_job_events_append_only`, backfilling existing events via `ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY created_at ASC, id ASC)`, enforcing sequence constraints, and re-enabling the trigger are strictly atomic (a failure mid-migration rolls back completely and leaves the trigger enabled). True insertion order for legacy pre-migration timestamp ties cannot be recovered from random UUIDs; `event_sequence` guarantees authoritative chronology for all events created after migration #4. Every new event allocation touches the parent `jobs` row inside the existing mutation transaction, so callers must continue acquiring `jobs` locks before `users` locks.
+
+---
+
+## Decision 32 — Forward-Only Job Lifecycle & Job-Then-Technician Completion Locking
+
+- **Chose:** Enforce `ASSIGNED -> EN_ROUTE -> ON_SITE -> COMPLETED` exclusively for actively assigned `TECHNICIAN` users via `PATCH /jobs/:id/status` with mandatory `expectedUpdatedAt` optimistic concurrency (`409 Conflict` if stale), rejecting skipped/backward/same-state/terminal/archived transitions (`409`) and concealing unassigned jobs with `404`. On `ON_SITE -> COMPLETED`, acquire the `jobs` `FOR UPDATE` lock first, lock all actively assigned technician `users` rows in sorted UUID order via `SchedulingService.lockTechnicianRowsForUpdate()`, re-read active assignments, verify non-empty `completionNote` (`400`) and `>= 1` persisted `PartUsage` row (`409`), stamp `completedAt` from PostgreSQL `clock_timestamp()`, and emit `JOB_COMPLETED` via `JobEventService`.
+- **Rejected:** Allowing dispatchers to execute technician lifecycle transitions, allowing completion without locking affected technician rows against concurrent scheduling assignments, or letting clients supply `completedAt` or `actorId`.
+- **Why:** Locking the `jobs` row serializes concurrent lifecycle transitions and part recordings (preventing completion from observing uncommitted parts), while acquiring technician `users` locks strictly after the `jobs` lock coordinates completion availability release with concurrent `AssignmentsService` overlap checks without deadlock cycles.
+
+---
+
+## Decision 33 — Decimal-Safe `DECIMAL(10,2)` Parts Recording & Canonical String Serialization
+
+- **Chose:** Validate `quantity` at the HTTP boundary (`CreatePartUsageDto` + `PartsService`) as a positive decimal string with at most 2 fractional digits within PostgreSQL `DECIMAL(10,2)` bounds (`0.01..99999999.99`), parsing via `Prisma.Decimal` without binary floating-point arithmetic, persisting inside a locked `jobs` transaction alongside an atomic `PART_RECORDED` event carrying `{ partUsageId, partName, quantity: decimal.toFixed(2) }`, and serializing `quantity` as a canonical 2-decimal string (`toFixed(2)`).
+- **Rejected:** Storing JS `number` floats, adding an unrequested unit column or schema migration, or returning unformatted float strings susceptible to rounding drift.
+- **Why:** Base-10 `Prisma.Decimal` parsing and canonical `toFixed(2)` serialization preserve exact PostgreSQL `NUMERIC(10,2)` precision across API responses and audit event metadata while rejecting zero, negative, excessive-precision, and out-of-range inputs (`400`).
+
+---
+
+## Decision 34 — Immutable Notes as `NOTE_ADDED` Events & `eventSequence DESC` Timeline API
+
+- **Chose:** Store job notes exclusively as `JobEventType.NOTE_ADDED` events via `JobEventService` inside a locked `jobs` transaction (`POST /jobs/:jobId/notes`, trimmed `1..4000` chars, allowed for dispatchers and actively assigned technicians on non-archived jobs including `COMPLETED` jobs without altering status), expose `GET /jobs/:jobId/events` ordered authoritatively by `eventSequence DESC` (bounded pagination, default `25`, max `100`, optional `eventType` filter) with `404` technician concealment, and map known event types to safe structured text in React without raw JSON dumps or HTML injection.
+- **Rejected:** Creating a separate mutable `job_notes` table, ordering timeline events by `createdAt` or UUID, exposing raw `actor.email`/`passwordHash`, or rendering unfiltered metadata/HTML.
+- **Why:** Reusing `job_events` leverages PostgreSQL's `trg_job_events_append_only` trigger and `uq_job_events_job_sequence` constraint so notes and timeline events share one strictly ordered, tamper-resistant audit stream.
+
+---
+
+## Decision 35 — Next.js App Router BFF Slug Consistency (`/api/jobs/[id]/*`)
+
+- **Chose:** Expose the Session 4 BFF endpoints at `apps/web/src/app/api/jobs/[id]/status`, `parts`, `notes`, and `events` reusing the existing `[id]` dynamic segment directory under `/api/jobs`, with `verifySameOriginRequest` (`403`), `isValidUuid` (`400`), `readJsonObjectBody` (`400`), `HttpOnly` cookie JWT forwarding, and `no-store` responses.
+- **Rejected:** Adding sibling `/api/jobs/[jobId]/*` directories alongside `/api/jobs/[id]/*` (which Next.js 15 rejects at build time due to conflicting dynamic slug names under one parent segment) or creating an open proxy.
+- **Why:** Keeps URL paths identical (`/api/jobs/<uuid>/status|parts|notes|events`) while maintaining Next.js 15 App Router compilation and strict per-route method/origin allowlisting.

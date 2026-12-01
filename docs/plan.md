@@ -266,3 +266,36 @@
 ### Remaining Limitations
 - No `.github` CI workflow exists in this repository yet, so all verification evidence remains local.
 - Cloud deployment environments (Vercel, Render, managed PostgreSQL) remain deferred to Session 6.
+
+---
+
+## 10. Session 4: Job Lifecycle, Parts Used, Notes & Immutable Timeline
+
+### Estimated vs. Actual Time
+- **Session 4 estimated time:** ~3 hours
+- **Session 4 actual time spent:** _To be filled in by author_
+
+### Features Implemented
+- **Job Lifecycle State Machine (`apps/api/src/jobs/*`, `job-access.helper.ts`):**
+  - Added `PATCH /jobs/:id/status` (`TECHNICIAN`-only) enforcing strictly forward-only transitions (`ASSIGNED -> EN_ROUTE -> ON_SITE -> COMPLETED`), rejecting skipped, backward, same-state, `UNASSIGNED`, archived, and terminal `COMPLETED` mutations (`409 Conflict`), concealing unassigned jobs (`404`), and requiring exact `expectedUpdatedAt` (`409 Conflict` if stale).
+  - Completion (`ON_SITE -> COMPLETED`) acquires the `jobs` row lock first, locks all actively assigned technician `users` rows in sorted UUID order (`SchedulingService.lockTechnicianRowsForUpdate`), re-reads active assignments, enforces non-empty trimmed `completionNote` (`1..4000` chars) and `>= 1` persisted `PartUsage` row, stamps `completedAt` via PostgreSQL `clock_timestamp()`, and emits `JOB_COMPLETED` via `JobEventService` (while `EN_ROUTE` / `ON_SITE` emit `STATUS_CHANGED`).
+- **Parts-Used Recording (`apps/api/src/parts/*`):**
+  - Added `POST /jobs/:jobId/parts` (`TECHNICIAN`-only, actively assigned on `ASSIGNED`/`EN_ROUTE`/`ON_SITE` non-archived jobs) and `GET /jobs/:jobId/parts` (dispatchers + actively assigned technicians, deterministic `createdAt ASC, id ASC` bounded pagination).
+  - Validated positive `DECIMAL(10,2)` quantities (`0.01..99999999.99`, max 2 fractional digits) via `Prisma.Decimal` without binary floats and atomically recorded `PartUsage` + `PART_RECORDED` (`partUsageId`, `partName`, canonical `quantity`) via `JobEventService`.
+- **Immutable Notes & Timeline (`apps/api/src/events/*`):**
+  - Added `POST /jobs/:jobId/notes` (dispatchers on any non-archived job; actively assigned technicians on non-archived assigned jobs; permitted on completed non-archived jobs without altering terminal status) appending `NOTE_ADDED` events via `JobEventService`.
+  - Added `GET /jobs/:jobId/events` combining all Session 2–4 events with bounded pagination (`pageSize` default `25`, max `100`, optional `eventType` filter), `404` technician concealment, safe actor DTOs (`id`, `name`), and authoritative `eventSequence DESC` ordering.
+- **Next.js BFF & Frontend Execution Workflow (`apps/web/src/`):**
+  - Added explicit same-origin BFF routes `/api/jobs/[id]/status` (`PATCH`), `/api/jobs/[id]/parts` (`GET`, `POST`), `/api/jobs/[id]/notes` (`POST`), and `/api/jobs/[id]/events` (`GET`) with CSRF `Origin`/`Referer` checks, UUID validation, and `no-store` responses.
+  - Built `JobLifecyclePanel`, `JobPartsPanel`, `JobNotesPanel`, and `JobTimelinePanel` inside `JobDetailClient`, preserving dispatcher read-only restriction on lifecycle/parts controls, `409` conflict refresh, decimal-safe inputs, escaped note text, human-readable timeline descriptions with `"Load older events"`, and no-reload updates; updated `AppShell` and `/dashboard`.
+
+### Tests Executed
+- **Backend Jest Suite (`pnpm test` — 11 suites, 88 tests passing against isolated `field_service_dispatch_test` with least-privilege `dispatch_test`):**
+  - Added `apps/api/test/session4-lifecycle-parts-events.e2e-spec.ts` (10 integration & multi-instance concurrency tests covering Sections 11.A–E: full lifecycle state machine, invalid/skipped/backward/same-state/archived/completed/`UNASSIGNED` transitions, RBAC/`404` concealment/forged fields/`expectedUpdatedAt`, completion gate + rollback + availability release, `DECIMAL(10,2)` boundary & malformed quantity validation + rollback, notes permissions & completed supplemental notes, `eventSequence DESC` timeline ordering across identical timestamps & pagination, and multi-instance `Promise.all()` races including uncommitted-part rollback serialization and completion-vs-assignment coordination).
+  - All 10 Session 1–3.2 suites (78 tests) continued passing.
+- **Playwright Headless Chromium Suite (`pnpm --filter web test:e2e` — 2 passed against live `next start`, `apps/api/dist/main.js`, and isolated `field_service_dispatch_test`):**
+  - Verified both `session3-browser.spec.ts` and new `session4-browser.spec.ts` (dispatcher inspection + note creation + XSS escaping + timeline pagination + absence of tech controls, technician `/my-jobs` -> `Start Travel` -> `Mark On Site` -> 0-part completion `409` rejection -> decimal-safe part recording -> note -> completion without full-page reload, `409` stale `expectedUpdatedAt` conflict refresh, archived/completed control removal, post-unassignment `404` concealment, and BFF CSRF `403` / method `405` enforcement).
+
+### Remaining Limitations
+- No `.github` CI workflow exists in this repository yet, so all verification remains local.
+- Session 5–6 features (dashboard KPIs/14-day chart, bulk assignment, search/filter/sort, daily CSV export, running-late alerts, and cloud deployment verification) remain deferred to Sessions 5–6.
