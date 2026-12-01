@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status key:** Throughout this document, **Implemented (Sessions 1–4.1)** describes components built and verified in code, while **Planned (Sessions 5–6)** describes the designed architecture and deployment-specific settings.
+> **Status key:** Throughout this document, **Implemented (Sessions 1–5)** describes components built and verified in code, while **Planned (Session 6)** describes final dataset seeding and cloud deployment verification.
 
 ---
 
@@ -38,7 +38,7 @@ flowchart LR
 ## 2. Moving Pieces and Responsibilities
 
 ### Frontend & BFF (`apps/web`)
-- **Implemented (Sessions 1–4):**
+- **Implemented (Sessions 1–5):**
   - Next.js 15 App Router workspace with React 19, Tailwind CSS v4, and ESLint 9 flat config.
   - Server-only environment helper ([`server-env.ts`](../apps/web/src/lib/server-env.ts)) failing closed in `production` (no `localhost`, TTL, or secret defaults) and strictly validating `BACKEND_API_URL`, `APP_ORIGIN`, `JWT_ACCESS_TTL` (identical duration parser to API), `APP_TIMEZONE`, `BFF_CLIENT_IP_SECRET`, `LOGIN_RATE_LIMIT_HMAC_SECRET` (distinct >= 32-char secrets), and `TRUST_PROXY_HOPS` without exposing secrets via `NEXT_PUBLIC_*`. Non-loopback production URLs require `https://`; local `production`-mode `next start` against loopback HTTP requires explicit `ALLOW_LOOPBACK_HTTP_IN_PRODUCTION=true`.
   - Per-instance BFF login IP pre-check ([`rate-limit-bff.ts`](../apps/web/src/lib/rate-limit-bff.ts)) resolving client IP from Vercel edge headers when `VERCEL=1` or right-to-left behind documented `TRUST_PROXY_HOPS` hops (`0` default ignores arbitrary `X-Forwarded-For` / `X-Real-IP` headers), paired with HMAC-signed `x-bff-client-ip` / `x-bff-timestamp` forwarding headers ([`bff.ts`](../apps/web/src/lib/bff.ts)).
@@ -46,7 +46,9 @@ flowchart LR
     - `POST /api/auth/login`
     - `GET /api/auth/me`
     - `POST /api/auth/logout`
-    - `GET /api/jobs`, `POST /api/jobs`
+    - `GET /api/dashboard/summary`
+    - `GET /api/jobs` (allowlisted search/filter/sort/pagination params), `POST /api/jobs`
+    - `POST /api/jobs/bulk-assign`
     - `GET /api/my-jobs`
     - `GET /api/jobs/[id]`, `PATCH /api/jobs/[id]`
     - `PATCH /api/jobs/[id]/status`
@@ -57,19 +59,21 @@ flowchart LR
     - `GET /api/jobs/[id]/parts`, `POST /api/jobs/[id]/parts`
     - `POST /api/jobs/[id]/notes`
     - `GET /api/jobs/[id]/events`
-  - UI screens: `/`, `/login`, `(app)/dashboard`, `/jobs` (dispatcher queue with assignment management modal), `/my-jobs` (technician-scoped active non-archived assigned jobs), `/technicians` (dispatcher-only active technician directory), `/jobs/new`, `/jobs/[id]` (`JobDetailClient` with `JobLifecyclePanel` 5-step progress & technician transition/completion controls + `409` refresh, `JobPartsPanel` decimal-safe recording & history, `JobNotesPanel` immutable notes composer & chronological list, `JobTimelinePanel` human-readable `eventSequence DESC` viewer with load-older pagination, and `AssignmentModal` for dispatchers), `/jobs/[id]/edit` (supporting descriptive edits on non-archived `COMPLETED` jobs with schedule fields disabled and structured `409` scheduling conflict alerts), and role-aware `AppShell` navigation.
-- **Planned (Sessions 5–6):**
-  - Search/filter/sort enhancements on `/jobs`, dashboard KPI cards, breakdowns, 14-day chart, bulk assignment dialog, CSV download trigger, and running-late alerts view with nav count badge.
+    - `GET /api/reports/daily-dispatch.csv` (streams raw UTF-8 CSV bytes with `Content-Disposition` and `Cache-Control: no-store`)
+    - `GET /api/late-alerts`, `POST /api/late-alerts/[jobId]/dismiss`
+  - UI screens: `/`, `/login`, `(app)/dashboard` (`DispatcherDashboardClient` KPI cards, status breakdown, technician workload, 14-day completion chart, CSV export, and late-alert summary for dispatchers; private `TechnicianDashboardClient` for technicians), `/jobs` & `/bulk-dispatch` (`JobsListClient` with debounced search, status/priority/technician/date-range filters, sorting, pagination, multi-page selection up to 50 eligible jobs, confirmation dialog, per-job outcomes, `AssignmentModal`, and `DailyCsvExportControl`), `/alerts` (`LateAlertsClient` with overdue indicators and versioned dismissal), `/my-jobs` (technician-scoped active non-archived assigned jobs), `/technicians` (dispatcher-only active technician directory), `/jobs/new`, `/jobs/[id]` (`JobDetailClient` with `JobLifecyclePanel`, `JobPartsPanel`, `JobNotesPanel`, `JobTimelinePanel`, and `AssignmentModal`), `/jobs/[id]/edit`, and role-aware `AppShell` navigation with live dispatcher late-alert count badge (`mount`, route change, window `focus` / `visibilitychange`, and post-mutation custom events).
+- **Planned (Session 6):**
+  - Full demo dataset seeding and cloud deployment verification (Vercel, Render, managed PostgreSQL).
 
 ### Backend (`apps/api`)
-- **Implemented (Sessions 1–4):**
+- **Implemented (Sessions 1–5):**
   - NestJS 11 bootstrap ([`main.ts`](../apps/api/src/main.ts)) + [`proxy-trust.ts`](../apps/api/src/common/config/proxy-trust.ts) configuring global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), disabling `x-powered-by`, **emitting no browser CORS headers**, and setting Express `trust proxy` explicitly to `false` (default `TRUST_PROXY_HOPS=0`), a bounded hop integer (`1..10`), or a `net.BlockList` CIDR/IP predicate (`TRUST_PROXY_CIDRS` with `::ffff:` IPv4 normalization)—never `app.set('trust proxy', true)`.
   - Global `AllExceptionsFilter` ([`all-exceptions.filter.ts`](../apps/api/src/common/filters/all-exceptions.filter.ts)) emitting `x-request-id` correlation headers, mapping `HttpException` and Prisma error codes (`P2002` -> `409`, `P2003` -> `400`, `P2025` -> `404`), and logging sanitised structured JSON (`statusCode`, `method`, `path`, safe error class/code) without leaking raw `exception.message`, DB URLs, or bearer tokens.
-  - Global `ConfigModule` ([`env.config.ts`](../apps/api/src/common/config/env.config.ts)) failing closed in `production` (requiring `DATABASE_URL`, `APP_ORIGIN`, `APP_TIMEZONE`, `JWT_ACCESS_TTL`, `JWT_ACCESS_SECRET`, `BFF_CLIENT_IP_SECRET`, and `LOGIN_RATE_LIMIT_HMAC_SECRET` with distinct >= 32-char secrets and explicit proxy-trust validation).
-  - `PrismaModule`, `HealthModule` (`@Public()` `GET /health`), `UsersModule` (including dispatcher-only `TechniciansController` `GET /technicians`), `AuthModule` (`POST /auth/login` protected by PostgreSQL-backed `LoginRateLimitGuard` using dedicated `LOGIN_RATE_LIMIT_HMAC_SECRET`, `GET /auth/me`, `POST /auth/logout`), `EventsModule` ([`JobEventService`](../apps/api/src/events/job-event.service.ts) + [`JobEventsController`](../apps/api/src/events/job-events.controller.ts) providing `POST /jobs/:jobId/notes`, `GET /jobs/:jobId/events`, and atomic per-job `eventSequence` allocation), `SchedulingModule` (shared 10-step `FOR UPDATE` locking & half-open overlap engine), `JobsModule` (`POST /jobs`, `GET /jobs`, `GET /jobs/my`, `GET /jobs/:id`, `PATCH /jobs/:id`, `PATCH /jobs/:id/status`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore`), `AssignmentsModule` (`POST /jobs/:jobId/assignments`, `PATCH /jobs/:jobId/assignments/:assignmentId`, `DELETE /jobs/:jobId/assignments/:assignmentId`), and `PartsModule` (`POST /jobs/:jobId/parts`, `GET /jobs/:jobId/parts`).
+  - Global `ConfigModule` ([`env.config.ts`](../apps/api/src/common/config/env.config.ts)) failing closed in `production` (requiring `DATABASE_URL`, `APP_ORIGIN`, `APP_TIMEZONE`, `JWT_ACCESS_TTL`, `JWT_ACCESS_SECRET`, `BFF_CLIENT_IP_SECRET`, and `LOGIN_RATE_LIMIT_HMAC_SECRET` with distinct >= 32-char secrets and explicit proxy-trust validation), paired with [`timezone.util.ts`](../apps/api/src/common/utils/timezone.util.ts) for strict calendar-date validation and DST-safe `APP_TIMEZONE` midnight-to-UTC conversions.
+  - `PrismaModule`, `HealthModule` (`@Public()` `GET /health`), `UsersModule` (`GET /technicians`), `AuthModule` (`POST /auth/login` protected by PostgreSQL-backed `LoginRateLimitGuard`, `GET /auth/me`, `POST /auth/logout`), `EventsModule` (`POST /jobs/:jobId/notes`, `GET /jobs/:jobId/events`, `JobEventService`), `SchedulingModule` (shared 10-step `FOR UPDATE` locking & half-open overlap engine), `JobsModule` (`POST /jobs`, server-searched/filtered/sorted `GET /jobs`, `GET /jobs/my`, `GET /jobs/:id`, `PATCH /jobs/:id`, `PATCH /jobs/:id/status`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore`), `AssignmentsModule` (`POST /jobs/:jobId/assignments`, `PATCH /jobs/:jobId/assignments/:assignmentId`, `DELETE /jobs/:jobId/assignments/:assignmentId`, and `BulkAssignmentsController` `POST /jobs/bulk-assign`), `PartsModule` (`POST /jobs/:jobId/parts`, `GET /jobs/:jobId/parts`), `LateAlertsModule` (`GET /late-alerts`, `POST /late-alerts/:jobId/dismiss`, plus shared `countActiveLateAlerts`), `DashboardModule` (`GET /dashboard/summary`), and `ReportsModule` (`GET /reports/daily-dispatch.csv` + [`csv.util.ts`](../apps/api/src/reports/csv.util.ts)).
   - Global `JwtAuthGuard` (all routes authenticated unless marked `@Public()`) and `RolesGuard` (`@Roles(...)`), plus shared [`job-access.helper.ts`](../apps/api/src/jobs/job-access.helper.ts) enforcing active-assignment `404` concealment for technicians.
-- **Planned (Sessions 5–6):**
-  - `DashboardModule`, `AlertsModule`, bulk assignment endpoint, search/filter/sort parameters, and CSV dispatch export.
+- **Planned (Session 6):**
+  - Production dataset seeding and cloud verification.
 
 ### Database (`PostgreSQL`)
 - **Implemented (Sessions 1–4):**
@@ -184,31 +188,42 @@ UNASSIGNED ──▶ ASSIGNED ──▶ EN_ROUTE ──▶ ON_SITE ──▶ COM
   - **Parts Used (`POST /jobs/:jobId/parts`, `GET /jobs/:jobId/parts`):** Actively assigned technicians record parts (`partName` `1..200` chars, positive `DECIMAL(10,2)` `0.01..99999999.99` parsed via `Prisma.Decimal`) on `ASSIGNED`/`EN_ROUTE`/`ON_SITE` non-archived jobs, atomically writing `PartUsage` and `PART_RECORDED` (`partUsageId`, `partName`, canonical `quantity`) via `JobEventService`. Dispatchers have read-only access (`GET`); unauthorized technicians receive `404`. `GET /jobs/:jobId/parts` orders newest first (`createdAt DESC, id DESC`) with bounded pagination (default `25`, max `100`) so newly added parts appear immediately on Page 1 alongside incremental "Load older parts" browsing.
   - **Immutable Notes & Timeline (`POST /jobs/:jobId/notes`, `GET /jobs/:jobId/events`):** Dispatchers (any non-archived job) and actively assigned technicians (assigned non-archived jobs, `404` otherwise) append `NOTE_ADDED` events (`1..4000` chars), permitted on non-archived `COMPLETED` jobs as supplemental context without altering terminal status. `GET /jobs/:jobId/events` enforces `404` technician concealment, returns bounded paginated history (default `25`, max `100`, optional `eventType` filter) ordered authoritatively by `eventSequence DESC` with safe actor fields (`id`, `name`), and sanitizes every `metadata` payload through [`sanitizeEventMetadata`](../apps/api/src/events/event-metadata.sanitizer.ts) (strict event-type-specific allowlist and nested validation) before serializing API responses.
 
-### Endpoint Authorization Matrix (Sessions 2–4)
+### Endpoint Authorization Matrix (Sessions 2–5)
 
 | Endpoint | Dispatcher | Assigned Active Tech | Unassigned / Other Tech |
 |---|---|---|---|
 | `POST /jobs`, `PATCH /jobs/:id`, `POST /jobs/:id/archive`, `POST /jobs/:id/restore` | Allow | `403` | `403` |
-| `GET /jobs`, `GET /jobs/:id` | Allow (all) | Allow (assigned) | `404` on `:id` |
+| `GET /jobs`, `GET /jobs/:id` | Allow (all + filters/search/sort) | Allow (assigned; `403` `includeArchived`, `400` `technicianId`) | `404` on `:id` |
 | `GET /jobs/my` | `403` | Allow (active non-archived) | Allow (active non-archived) |
-| `GET /technicians`, `POST/PATCH/DELETE /jobs/:jobId/assignments*` | Allow | `403` | `403` |
+| `GET /technicians`, `POST/PATCH/DELETE /jobs/:jobId/assignments*`, `POST /jobs/bulk-assign` | Allow | `403` | `403` |
 | `PATCH /jobs/:id/status` | `403` | Allow (`ASSIGNED -> EN_ROUTE -> ON_SITE -> COMPLETED`) | `404` |
 | `POST /jobs/:jobId/parts` | `403` | Allow (`ASSIGNED`/`EN_ROUTE`/`ON_SITE`, non-archived) | `404` |
 | `GET /jobs/:jobId/parts` | Allow | Allow | `404` |
 | `POST /jobs/:jobId/notes` | Allow (non-archived) | Allow (non-archived) | `404` |
 | `GET /jobs/:jobId/events` | Allow | Allow | `404` |
+| `GET /dashboard/summary`, `GET /reports/daily-dispatch.csv`, `GET /late-alerts`, `POST /late-alerts/:jobId/dismiss` | Allow | `403` | `403` |
 
 ---
 
-## 8. Business Timezone Strategy
+## 8. Operations Analytics, Bulk Dispatch, CSV Export & Late Alerts (Implemented in Session 5)
+
+1. **Server-Side Search, Filters & Sort (`GET /jobs`):** Combines Prisma `where` predicates for case-insensitive text search (`customerName`, `siteAddress`, `workDescription`) + exact UUID lookup, `JobStatus`, `JobPriority`, active technician assignments (`unassignedAt: null`), `APP_TIMEZONE` half-open UTC date bounds `[startUtc, nextDayStartUtc)`, `includeArchived` (dispatcher-only), and allowlisted sorting (`scheduledStartAt`, `customerName`, `createdAt`, `updatedAt`) with deterministic `id ASC` tie-breakers. Technicians are blocked from `includeArchived` (`403`) and `technicianId` (`400`).
+2. **Dispatcher Dashboard Aggregation (`GET /dashboard/summary`):** Executes database-side `groupBy`, `LEFT JOIN` workload aggregation across active `TECHNICIAN` users (`COUNT(DISTINCT j.id)` excluding archived/completed jobs and omitting emails/hashes), `AT TIME ZONE APP_TIMEZONE` 14-day completion aggregation over `completed_at` within a half-open UTC window derived from PostgreSQL `clock_timestamp()`, and shared `LateAlertsService.countActiveLateAlerts()` without loading raw jobs into memory. Technician `/dashboard` renders a private `TechnicianDashboardClient` backed exclusively by `/api/my-jobs`.
+3. **Partial-Success Bulk Assignment (`POST /jobs/bulk-assign`):** Validates 1–50 unique job UUIDs and target technician eligibility (`404`/`400`/`409`) up front, then processes each job sequentially through `AssignmentsService.assign()` inside its own 10-step `FOR UPDATE` transaction so earlier committed assignments immediately protect subsequent jobs against double-booking while failed jobs report individual machine-readable codes (`SCHEDULE_CONFLICT`, `ALREADY_ASSIGNED`, `JOB_ARCHIVED`, `JOB_COMPLETED`, `JOB_NOT_FOUND`) without rolling back prior successes. Unexpected infrastructure failures still propagate as `500`.
+4. **Daily Dispatch CSV Export (`GET /reports/daily-dispatch.csv`):** Queries non-archived jobs (including `COMPLETED` jobs) scheduled within `[date 00:00, nextDate 00:00)` in `APP_TIMEZONE` (defaulting to today's business-local date via `clock_timestamp()`), serializes 10 RFC 4180 UTF-8 columns (`\r\n` line endings, proper quote escaping), neutralizes formula-trigger prefixes (`=`, `+`, `-`, `@`, `\t`, `\r` including after leading whitespace) on text fields without modifying numeric duration values, and streams raw bytes via `/api/reports/daily-dispatch.csv` with `Cache-Control: no-store` and `Content-Disposition: attachment`.
+5. **Running-Late Alerts & Versioned Dismissal (`GET /late-alerts`, `POST /late-alerts/:jobId/dismiss`):** Uses PostgreSQL `clock_timestamp() >= scheduled_start_at + estimated_duration_minutes * INTERVAL '1 minute'` for non-archived, non-completed jobs joined against `late_alert_dismissals` on `(job_id, schedule_version)`, ordered most-overdue first (`scheduledEndAt ASC, scheduledStartAt ASC, id ASC`). Dismissal locks the job row via `SchedulingService.lockJobRowsForUpdate()`, validates eligibility and exact `scheduleVersion` (`409 STALE_SCHEDULE_VERSION` on mismatch), and executes `INSERT ... ON CONFLICT ("job_id", "schedule_version") DO NOTHING` with `clock_timestamp()` so concurrent/repeated dismissals never overwrite historical rows while schedule-version bumps cleanly surface new alerts.
+
+---
+
+## 9. Business Timezone Strategy
 
 - `APP_TIMEZONE` (`Asia/Kolkata`) is validated at startup; UTC instants are stored in `TIMESTAMPTZ(6)`.
-- Conflict descriptions, job windows, assignment timestamps, parts timestamps, and timeline/note timestamps format in `APP_TIMEZONE`, while all overlap comparisons execute in UTC instants.
+- Job scheduled windows, search date ranges (`scheduledDateFrom`/`scheduledDateTo`), dashboard `completedToday` + 14-day completion chart buckets, daily CSV export boundaries/timestamps, assignment timestamps, parts timestamps, and timeline/note timestamps use `APP_TIMEZONE`, while all overlap and late-alert comparisons execute in UTC instants against PostgreSQL `clock_timestamp()`.
 
 ---
 
-## 9. Scope Intentionally Excluded
+## 10. Scope Intentionally Excluded
 
 - Microservices, Redis, BullMQ, Kafka, Kubernetes.
 - Public user registration.
-- Session 5–6 features: dashboard KPIs/14-day charts, bulk assignment, search/filter/sort enhancements, daily CSV export, running-late alerts, and cloud deployment verification.
+- Session 6 scope: full production/demo dataset strategy, Vercel/Render/managed PostgreSQL deployment, cloud smoke tests, and production monitoring/runbooks.

@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, 3.1, 3.2, 4, and 4.1. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, 3.1, 3.2, 4, 4.1, and 5. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
 
 ---
 
@@ -316,3 +316,43 @@ This log records the real architectural, security, and database decisions made a
 - **Chose:** Run automated verification in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and pull requests using Node.js 22, pnpm `10.6.5`, an ephemeral `postgres:17-alpine` service container, dynamically generated random non-production test secrets in a runner-local `.env`, least-privilege `_test` provisioning (`provision-local-test-db.ts`), Prisma validate/generate/migrate deploy/status, typecheck, lint, production build, full backend Jest suite, and Playwright Chromium E2E tests.
 - **Rejected:** Connecting CI to external databases, storing static credentials in workflow YAML, skipping Playwright browser E2E, or bypassing least-privilege `_test` checks.
 - **Why:** Reproduces the full production-build + real-PostgreSQL verification gate reproducibly in clean ephemeral CI containers.
+
+---
+
+## Decision 39 — Server-Side Job Search, Filtering & `APP_TIMEZONE` Half-Open Date Bounds (Session 5)
+
+- **Chose:** Extend `ListJobsQueryDto` and `JobsService.list()` with trimmed/length-bounded case-insensitive Prisma `contains` search across `customerName`, `siteAddress`, `workDescription` plus exact UUID `id` matching, `status`, `priority`, active-assignment `technicianId` (`unassignedAt: null`), DST-safe `APP_TIMEZONE` half-open UTC date ranges `[scheduledDateFrom 00:00, nextDay 00:00)`, and allowlisted sorting (`scheduledStartAt`, `customerName`, `createdAt`, `updatedAt`) with deterministic `id ASC` tie-breakers, while rejecting technician `technicianId` usage (`400`) and `includeArchived` (`403`).
+- **Rejected:** Loading full queues into React for client-side filtering, interpolating raw client sort/search strings into SQL, or changing `GET /jobs` technician scoping in ways that break existing Session 2 contracts.
+- **Why:** Keeps pagination counts accurate in PostgreSQL, eliminates SQL injection vectors, handles UTC midnight offsets cleanly in `Asia/Kolkata`, and preserves technician isolation.
+
+---
+
+## Decision 40 — Dispatcher Dashboard KPI Definitions, PostgreSQL Aggregation & Technician Workspace Privacy (Session 5)
+
+- **Chose:** Implement `GET /dashboard/summary` (`DISPATCHER`-only) computing operational KPIs (`activeJobs`: non-archived non-completed; `unassignedJobs`: non-archived `UNASSIGNED`; `inProgressJobs`: non-archived `EN_ROUTE`/`ON_SITE`; `completedToday`: `completed_at` within the current `APP_TIMEZONE` calendar day determined by PostgreSQL `clock_timestamp()`; `lateJobs`: shared `LateAlertsService.countActiveLateAlerts()`), 5-status non-archived breakdown, `LEFT JOIN` active technician workload (`COUNT(DISTINCT j.id)` excluding archived/completed jobs and omitting emails/hashes), and 14-day `completed_at` trend buckets via `AT TIME ZONE APP_TIMEZONE` over a sargable half-open UTC range, while keeping technician `/dashboard` strictly isolated to `GET /api/my-jobs`.
+- **Rejected:** Downloading full job tables into NestJS/React to aggregate metrics, sharing global dashboard payloads with technician accounts, or inventing arbitrary technician capacity limits.
+- **Why:** Uses existing `jobs` and `job_assignments` indexes directly in PostgreSQL, guarantees UTC-crossing completions land on the correct `APP_TIMEZONE` day, and prevents global operational data leakage to technicians.
+
+---
+
+## Decision 41 — Sequential Per-Job Bulk Assignment via `AssignmentsService.assign()` (Session 5)
+
+- **Chose:** Validate request payload bounds (`1..50` unique job UUIDs, active `TECHNICIAN` eligibility) before looping, then execute `AssignmentsService.assign()` sequentially per job in request order inside `POST /jobs/bulk-assign`, capturing expected domain `HttpException`s into machine-readable per-job outcomes (`SCHEDULE_CONFLICT`, `ALREADY_ASSIGNED`, `JOB_ARCHIVED`, `JOB_COMPLETED`, `JOB_NOT_FOUND`, etc.) while rethrowing unexpected infrastructure errors (`500`).
+- **Rejected:** Duplicating scheduling/locking logic in a second service, wrapping the entire batch in one all-or-nothing transaction, or dispatching concurrent parallel transactions for the same batch against the same technician.
+- **Why:** Sequential per-job transactions reuse the existing 10-step sorted-UUID `FOR UPDATE` locking engine so prior committed assignments are immediately visible to later overlap checks in the same batch while failed jobs never roll back prior successes.
+
+---
+
+## Decision 42 — RFC 4180 Daily Dispatch CSV Export & Formula-Injection Protection (Session 5)
+
+- **Chose:** Stream UTF-8 RFC 4180 CSV (`\r\n` line endings, proper quote escaping, `Cache-Control: no-store`, `Content-Disposition: attachment; filename="dispatch-YYYY-MM-DD.csv"`) from `GET /reports/daily-dispatch.csv` and BFF `/api/reports/daily-dispatch.csv` covering non-archived jobs (including `COMPLETED` jobs) within `[date 00:00, nextDate 00:00)` in `APP_TIMEZONE`, prefixing untrusted text cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` (including after leading whitespace) with `'` while leaving numeric `estimatedDurationMinutes` uncorrupted.
+- **Rejected:** JSON-wrapping CSV responses in the BFF, omitting formula-injection neutralization, or altering numeric columns with apostrophe prefixes.
+- **Why:** Protects spreadsheet consumers from DDE/formula execution while preserving numeric sorting and exact RFC 4180 parsing across commas, quotes, newlines, and non-ASCII UTF-8 text.
+
+---
+
+## Decision 43 — Derived Running-Late Alerts & Idempotent Schedule-Versioned Dismissal (Session 5)
+
+- **Chose:** Keep `scheduledEndAt` derived dynamically (`scheduled_start_at + estimated_duration_minutes * INTERVAL '1 minute'`), evaluate lateness in PostgreSQL via `clock_timestamp() >= scheduledEndAt` for non-archived, non-completed jobs joined against `late_alert_dismissals` on `(job_id, schedule_version)`, order most-overdue first (`scheduledEndAt ASC, scheduledStartAt ASC, id ASC`), and implement `POST /late-alerts/:jobId/dismiss` using `SchedulingService.lockJobRowsForUpdate()`, exact `scheduleVersion` verification (`409 STALE_SCHEDULE_VERSION` on mismatch), and `INSERT ... ON CONFLICT ("job_id", "schedule_version") DO NOTHING` with `clock_timestamp()`.
+- **Rejected:** Adding a materialized `scheduled_end_at` column or boolean `alert_dismissed` flag, comparing against API server `Date.now()`, or aborting interactive transactions with unhandled `P2002` errors on concurrent dismissals.
+- **Why:** Reuses the existing `LateAlertDismissal` `(job_id, schedule_version)` constraint so schedule bumps automatically resurface alerts while concurrent/repeated dismissals execute idempotently without modifying or deleting historical dismissal records.

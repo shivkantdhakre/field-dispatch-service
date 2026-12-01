@@ -225,3 +225,26 @@ Requested three targeted closure fixes on `main` (`a490281aff5b72e65573f5463a30c
 ### What was corrected & manually verified
 - **Relative seed timestamps for high-volume browser pagination test:** Adjusted `highVolumeJob` seeded part timestamps to be relative to `Date.now() - 1_000_000` so newly submitted live `Part 106` records always sort ahead of seeded items regardless of host/CI wall-clock date.
 - **Verification results:** Executed the full local pipeline (`pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` — **12 suites, 94 tests**, and `pnpm --filter web test:e2e` — **3 Playwright Chromium specs**) and verified green GitHub Actions CI on the pushed `main` commit.
+
+---
+
+## 12. Session 5 — Dashboard, Smart Dispatch, CSV Export & Running-Late Alerts
+
+### Prompt
+Requested complete end-to-end Session 5 implementation on `main` (`cbd2c359f71d48c0c3a635e2d7c4a36d37e84abd`) without introducing Session 6 cloud/seed features:
+1. Feature A: Server-side job search (customer, site, description, exact UUID), filtering (`status`, `priority`, active `technicianId`, `APP_TIMEZONE` date range, `includeArchived`), and allowlisted deterministic sorting (`GET /jobs` + upgraded `JobsListClient` with 300 ms debounce and stale-response cancellation).
+2. Feature B: Dispatcher dashboard operational KPIs, 5-status non-archived breakdown, active technician workload (including zero-workload technicians, omitting emails/hashes), and 14-day `APP_TIMEZONE` completion chart by `completedAt` (`GET /dashboard/summary`, plus isolated technician dashboard workspace).
+3. Feature C: Dispatcher partial-success bulk technician assignment (`POST /jobs/bulk-assign`) reusing `AssignmentsService.assign()` sequentially per job (`1..50` unique UUIDs), confirmation UI, per-job outcomes, and activated **Bulk Dispatch** navigation.
+4. Feature D: Daily dispatch CSV export (`GET /reports/daily-dispatch.csv?date=YYYY-MM-DD`) in `APP_TIMEZONE` with RFC 4180 serialization, spreadsheet formula-injection neutralization without corrupting numeric duration, raw-byte `no-store` BFF streaming, and UI export control.
+5. Feature E: Running-late alerts (`GET /late-alerts`, `POST /late-alerts/:jobId/dismiss`) using derived `scheduledStartAt + estimatedDurationMinutes` against PostgreSQL `clock_timestamp()`, reusing `LateAlertDismissal` `(job_id, schedule_version)` uniqueness, plus activated **Alerts** view and auto-refreshing navigation badge.
+6. Update docs + `SUBMISSION.md`, verify local regression + dev DB safety, push commits, and verify GitHub Actions CI.
+
+### What was generated / changed
+- **Backend (`apps/api/src/`):** Added `common/utils/timezone.util.ts` + `timezone.util.spec.ts`, updated `ListJobsQueryDto` and `JobsService.list()`, added `LateAlertsModule` (`late-alerts/*`), `DashboardModule` (`dashboard/*`), `BulkAssignmentsController` + `BulkAssignJobsDto` + `AssignmentsService.bulkAssign()`, `ReportsModule` (`reports/*`, `csv.util.ts`, `csv.util.spec.ts`), and registered new modules in `AppModule`. Zero schema migrations were needed.
+- **BFF & Frontend (`apps/web/src/`):** Updated `lib/types.ts`, added `lib/alerts-events.ts`, added explicit BFF routes `/api/dashboard/summary`, `/api/jobs/bulk-assign`, `/api/reports/daily-dispatch.csv`, `/api/late-alerts`, `/api/late-alerts/[jobId]/dismiss`, tightened `/api/jobs` query allowlist, added `DailyCsvExportControl`, `DispatcherDashboardClient`, `TechnicianDashboardClient`, `LateAlertsClient`, `/alerts`, `/bulk-dispatch`, upgraded `JobsListClient` & `AppShell`, and wired `notifyLateAlertsChanged()` in `JobDetailActions` and `JobForm`.
+- **Tests & Docs:** Added `apps/api/test/session5-operations.e2e-spec.ts` and `apps/web/e2e/session5-browser.spec.ts`; updated `docs/architecture.md`, `docs/schema.md`, `docs/decisions.md`, `docs/plan.md`, `docs/ai-prompts.md`, and `SUBMISSION.md`.
+
+### What was corrected & manually verified
+- **Test fixture order & DTO trimming during E2E authoring:** Updated multi-technician CSV/late-alert test fixtures in `session5-operations.e2e-spec.ts` to use distinct `assignedAt` timestamps (eliminating identical-timestamp UUID ordering ties), fixed a double-quote-stripping helper into a single-pass RFC 4180 parser, and inserted the leading-tab CSV fixture via Prisma so `CreateJobDto` whitespace trimming did not strip `\t` before testing CSV tab neutralization.
+- **Playwright `getByRole('alert')` strict-mode collision:** Scoped the stale-version alert assertion in `session5-browser.spec.ts` away from Next.js's built-in hidden `#__next-route-announcer__` `role="alert"` node.
+- **Verification results:** Passed `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test` (**15 suites, 109 tests**), and `pnpm --filter web test:e2e` (**4 Playwright Chromium specs**), plus confirmed zero changes to the development database and green GitHub Actions CI on the pushed `main` commit.

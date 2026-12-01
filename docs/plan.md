@@ -321,4 +321,38 @@
 - **Playwright Chromium Suite (`pnpm --filter web test:e2e` — 3 passed):** Verified >100 parts/notes pagination (`105` seeded -> incremental load -> error/retry recovery -> `Part 106` / `Note 106` reset to `Showing 25 of 106` without reload) alongside Session 3 and Session 4 core workflows.
 
 ### Remaining Limitations
-- Cloud deployment environments (Vercel, Render, managed PostgreSQL) and Session 5 operational features (dashboard KPIs/chart, search/filter/sort, bulk assignment, CSV export, running-late alerts) remain deferred to Sessions 5–6.
+- Cloud deployment environments (Vercel, Render, managed PostgreSQL) remain deferred to Session 6.
+
+---
+
+## 12. Session 5: Dashboard, Search/Filter/Sort, Bulk Assignment, CSV Export & Late Alerts
+
+### Estimated vs. Actual Time
+- **Session 5 estimated time:** ~3 hours
+- **Session 5 actual time spent:** _To be filled in by author_
+
+### Features Implemented
+- **Server-Side Search, Filtering & Sorting (`apps/api/src/common/utils/timezone.util.ts`, `apps/api/src/jobs/*`):**
+  - Extended `ListJobsQueryDto` and `JobsService.list()` with trimmed/bounded case-insensitive search (`customerName`, `siteAddress`, `workDescription`) + exact UUID lookup, `status`, `priority`, active-assignment `technicianId` (`unassignedAt: null`), DST-safe `APP_TIMEZONE` half-open UTC date ranges (`scheduledDateFrom`, `scheduledDateTo`), and allowlisted deterministic sorting (`scheduledStartAt`, `customerName`, `createdAt`, `updatedAt` with `id ASC` tie-breakers) while enforcing technician `400` (`technicianId`) and `403` (`includeArchived`) boundaries.
+- **Dispatcher Dashboard Analytics (`apps/api/src/dashboard/*`):**
+  - Added `DISPATCHER`-only `GET /dashboard/summary` returning explicit KPIs (`activeJobs`, `unassignedJobs`, `inProgressJobs`, `completedToday`, `lateJobs`), 5-status non-archived `statusBreakdown`, `LEFT JOIN` active `technicianWorkload` (including zero-job technicians, counting multi-tech jobs once per technician, excluding completed/archived jobs and emails/hashes), and 14 chronological `APP_TIMEZONE` completion buckets grouped in PostgreSQL by `completed_at`.
+- **Partial-Success Bulk Technician Assignment (`apps/api/src/assignments/*`):**
+  - Added `DISPATCHER`-only `POST /jobs/bulk-assign` (`BulkAssignmentsController`, `BulkAssignJobsDto`, `AssignmentsService.bulkAssign`) validating 1–50 unique UUIDs and target active technician eligibility before executing `AssignmentsService.assign()` sequentially per job in request order, returning per-job outcomes (`SCHEDULE_CONFLICT`, `ALREADY_ASSIGNED`, `JOB_ARCHIVED`, `JOB_COMPLETED`, `JOB_NOT_FOUND`, etc.) without rolling back prior successes while propagating unexpected infrastructure errors.
+- **Daily Dispatch CSV Export (`apps/api/src/reports/*`):**
+  - Added `DISPATCHER`-only `GET /reports/daily-dispatch.csv` (`ReportsController`, `ReportsService`, `csv.util.ts`) querying non-archived jobs (including `COMPLETED` jobs) in `[date 00:00, nextDate 00:00)` (`APP_TIMEZONE`, defaulting to DB clock today), serializing 10 RFC 4180 UTF-8 columns (`\r\n`, quote escaping) with spreadsheet formula-injection protection on text columns without corrupting numeric duration, and setting `Content-Disposition: attachment` + `Cache-Control: no-store`.
+- **Running-Late Alerts & Versioned Dismissal (`apps/api/src/late-alerts/*`):**
+  - Added `DISPATCHER`-only `GET /late-alerts` (most-overdue-first bounded pagination using derived `scheduled_start_at + estimated_duration_minutes` against PostgreSQL `clock_timestamp()`) and `POST /late-alerts/:jobId/dismiss` acquiring `SchedulingService.lockJobRowsForUpdate()`, verifying eligibility + exact `scheduleVersion` (`409 STALE_SCHEDULE_VERSION` on mismatch), and inserting `LateAlertDismissal` via `ON CONFLICT ("job_id", "schedule_version") DO NOTHING` with `clock_timestamp()` without mutating historical dismissals. Zero schema migrations were required.
+- **Next.js BFF & Operations UI (`apps/web/src/`):**
+  - Added explicit BFF routes `/api/dashboard/summary`, `/api/jobs/bulk-assign`, `/api/reports/daily-dispatch.csv` (raw bytes stream, `no-store`), `/api/late-alerts`, and `/api/late-alerts/[jobId]/dismiss`, plus allowlisted query forwarding on `/api/jobs`.
+  - Built `DispatcherDashboardClient`, private `TechnicianDashboardClient` (`/dashboard`), upgraded `JobsListClient` (300 ms debounced search, filters, sorting, pagination, multi-page selection up to 50 eligible jobs, confirmation dialog, per-job outcomes, `DailyCsvExportControl`), `/bulk-dispatch`, `/alerts` (`LateAlertsClient` with stale `409` refresh), and activated `AppShell` navigation (`Bulk Dispatch`, `Alerts` with live count badge refreshing on mount, route changes, window focus/visibility, and dismissals).
+
+### Tests Executed
+- **Backend Jest Suite (`pnpm test` — 15 suites, 109 tests passing against isolated `field_service_dispatch_test` with least-privilege `dispatch_test`):**
+  - Added `timezone.util.spec.ts` (4 unit tests), `csv.util.spec.ts` (2 unit tests), and `test/session5-operations.e2e-spec.ts` (9 integration & concurrency tests covering search/filter/sort combinations & date boundaries, dashboard KPIs/workload/14-day chart, bulk assignment partial success/multi-instance concurrency/rollback isolation, CSV RFC 4180 & formula-injection protection, and late-alert boundaries/ordering/versioned dismissal/concurrent dismissal/schedule bump re-alerting/completion & archival removal).
+  - All 12 Session 1–4.1 suites (94 tests) continued passing.
+- **Playwright Headless Chromium Suite (`pnpm --filter web test:e2e` — 4 passed in `48.4s` against live `next start`, `apps/api/dist/main.js`, and isolated `field_service_dispatch_test`):**
+  - Verified all 3 prior Session 3–4 specs plus new `apps/web/e2e/session5-browser.spec.ts` covering Dispatcher dashboard KPIs/breakdowns/14-day chart/nav badge, search/filter/sort/pagination, ineligible completed/archived selection exclusion, bulk assign confirmation & partial-success results, `/bulk-dispatch`, real CSV download & formula protection, `/alerts` dismissal & stale-version `409` refresh, focus-triggered badge refresh, Technician private workspace isolation, `403` BFF enforcement, and cross-origin CSRF `403` rejection.
+- **Tooling & Build Checks:** `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, and `pnpm build` (`nest build` + `next build`) all passed cleanly.
+
+### Remaining Limitations
+- Cloud deployment environments (Vercel, Render, managed PostgreSQL) and Session 6 seed/production verification remain deferred to Session 6.
