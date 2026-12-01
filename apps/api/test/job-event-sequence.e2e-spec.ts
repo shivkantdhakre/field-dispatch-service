@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { INestApplication, NotFoundException } from '@nestjs/common';
 import { JobEventType, JobPriority, JobStatus, UserRole } from '@prisma/client';
 import * as argon2 from 'argon2';
@@ -658,5 +660,189 @@ describe('Session 3.1 Deterministic Per-Job Event Ordering (e2e)', () => {
         throw new Error(rolledBackSentinel);
       }),
     ).rejects.toThrow(rolledBackSentinel);
+  });
+
+  it('4.7 Migration atomicity & failure-path rollback: wraps DISABLE/ENABLE TRIGGER in explicit BEGIN/COMMIT and rolls back mid-migration failures', async () => {
+    const migrationPath = resolve(
+      __dirname,
+      '../prisma/migrations/20261201030000_add_job_event_sequence/migration.sql',
+    );
+    const migrationSql = readFileSync(migrationPath, 'utf8');
+    const strippedSql = migrationSql
+      .replace(/--.*$/gm, '')
+      .trim();
+
+    expect(strippedSql.startsWith('BEGIN;')).toBe(true);
+    expect(strippedSql.endsWith('COMMIT;')).toBe(true);
+
+    const beginIdx = strippedSql.indexOf('BEGIN;');
+    const disableIdx = strippedSql.indexOf(
+      'ALTER TABLE "job_events" DISABLE TRIGGER "trg_job_events_append_only";',
+    );
+    const backfillIdx = strippedSql.indexOf('UPDATE "job_events"');
+    const enableIdx = strippedSql.indexOf(
+      'ALTER TABLE "job_events" ENABLE TRIGGER "trg_job_events_append_only";',
+    );
+    const commitIdx = strippedSql.lastIndexOf('COMMIT;');
+
+    expect(beginIdx).toBeGreaterThanOrEqual(0);
+    expect(disableIdx).toBeGreaterThan(beginIdx);
+    expect(backfillIdx).toBeGreaterThan(disableIdx);
+    expect(enableIdx).toBeGreaterThan(backfillIdx);
+    expect(commitIdx).toBeGreaterThan(enableIdx);
+
+    const innerBody = strippedSql
+      .slice('BEGIN;'.length, commitIdx)
+      .trim();
+    const statements = innerBody
+      .split(/;\s*(?:\r?\n|$)/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const disableStmtIdx = statements.findIndex((s) =>
+      s.includes('DISABLE TRIGGER "trg_job_events_append_only"'),
+    );
+    expect(disableStmtIdx).toBeGreaterThan(0);
+
+    const schemaName = 'mig_verify_tmp';
+    await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+    await prisma.$executeRawUnsafe(`CREATE SCHEMA "${schemaName}"`);
+
+    try {
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE "${schemaName}"."jobs" (
+          "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          "customer_name" VARCHAR(200) NOT NULL
+        );
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE "${schemaName}"."job_events" (
+          "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          "job_id" UUID NOT NULL REFERENCES "${schemaName}"."jobs"("id"),
+          "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TRIGGER "trg_job_events_append_only"
+        BEFORE UPDATE OR DELETE ON "${schemaName}"."job_events"
+        FOR EACH ROW
+        EXECUTE FUNCTION "public"."prevent_job_events_mutation"();
+      `);
+
+      const jobA = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
+      const jobB = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2';
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO "${schemaName}"."jobs" ("id", "customer_name") VALUES ('${jobA}', 'Alpha'), ('${jobB}', 'Beta')`,
+      );
+      await prisma.$executeRawUnsafe(`
+        INSERT INTO "${schemaName}"."job_events" ("id", "job_id", "created_at") VALUES
+          ('dddddddd-dddd-4ddd-8ddd-ddddddddddd2', '${jobA}', '2026-12-01T10:00:00Z'),
+          ('dddddddd-dddd-4ddd-8ddd-ddddddddddd1', '${jobA}', '2026-12-01T10:00:00Z'),
+          ('dddddddd-dddd-4ddd-8ddd-ddddddddddd3', '${jobA}', '2026-12-01T10:05:00Z');
+      `);
+
+      // Deliberate failure right AFTER DISABLE TRIGGER inside atomic transaction
+      await expect(
+        prisma.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(
+            `SET LOCAL search_path TO "${schemaName}", "public"`,
+          );
+          for (let i = 0; i <= disableStmtIdx; i++) {
+            await tx.$executeRawUnsafe(statements[i]);
+          }
+          await tx.$executeRawUnsafe(
+            `DO $$ BEGIN RAISE EXCEPTION 'SIMULATED_MID_MIGRATION_FAILURE'; END $$;`,
+          );
+        }),
+      ).rejects.toThrow(/SIMULATED_MID_MIGRATION_FAILURE/);
+
+      // Trigger MUST remain enabled and zero partial columns/indexes may exist
+      const trigAfterFail = await prisma.$queryRawUnsafe<
+        Array<{ tgenabled: string }>
+      >(`
+        SELECT t.tgenabled::text AS "tgenabled"
+        FROM pg_trigger t
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = '${schemaName}'
+          AND c.relname = 'job_events'
+          AND t.tgname = 'trg_job_events_append_only'
+      `);
+      expect(trigAfterFail).toEqual([{ tgenabled: 'O' }]);
+
+      const partialCols = await prisma.$queryRawUnsafe<
+        Array<{ column_name: string }>
+      >(`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = '${schemaName}'
+          AND column_name IN ('last_event_sequence', 'event_sequence')
+      `);
+      expect(partialCols).toHaveLength(0);
+
+      const partialIndexes = await prisma.$queryRawUnsafe<
+        Array<{ indexname: string }>
+      >(`
+        SELECT indexname
+        FROM pg_indexes
+        WHERE schemaname = '${schemaName}'
+          AND indexname = 'uq_job_events_job_sequence'
+      `);
+      expect(partialIndexes).toHaveLength(0);
+
+      await expect(
+        prisma.$executeRawUnsafe(
+          `UPDATE "${schemaName}"."job_events" SET "created_at" = NOW()`,
+        ),
+      ).rejects.toThrow(/append-only/i);
+
+      // Re-run complete migration cleanly in one transaction and verify final state
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(
+          `SET LOCAL search_path TO "${schemaName}", "public"`,
+        );
+        for (const stmt of statements) {
+          await tx.$executeRawUnsafe(stmt);
+        }
+      });
+
+      const backfilled = await prisma.$queryRawUnsafe<
+        Array<{ id: string; event_sequence: number }>
+      >(
+        `SELECT "id"::text, "event_sequence" FROM "${schemaName}"."job_events" ORDER BY "event_sequence" ASC`,
+      );
+      expect(backfilled).toEqual([
+        { id: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1', event_sequence: 1 },
+        { id: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2', event_sequence: 2 },
+        { id: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd3', event_sequence: 3 },
+      ]);
+
+      const jobCounters = await prisma.$queryRawUnsafe<
+        Array<{ id: string; last_event_sequence: number }>
+      >(
+        `SELECT "id"::text, "last_event_sequence" FROM "${schemaName}"."jobs" ORDER BY "id" ASC`,
+      );
+      expect(jobCounters).toEqual([
+        { id: jobA, last_event_sequence: 3 },
+        { id: jobB, last_event_sequence: 0 },
+      ]);
+
+      const trigAfterSuccess = await prisma.$queryRawUnsafe<
+        Array<{ tgenabled: string }>
+      >(`
+        SELECT t.tgenabled::text AS "tgenabled"
+        FROM pg_trigger t
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = '${schemaName}'
+          AND c.relname = 'job_events'
+          AND t.tgname = 'trg_job_events_append_only'
+      `);
+      expect(trigAfterSuccess).toEqual([{ tgenabled: 'O' }]);
+    } finally {
+      await prisma.$executeRawUnsafe(
+        `DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`,
+      );
+    }
   });
 });
