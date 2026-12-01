@@ -161,6 +161,7 @@ test.describe('Session 4 Browser Verification (Lifecycle, Parts, Notes & Timelin
   let unassignRaceJobId = '';
   let conflictJobId = '';
   let archivedAssignedJobId = '';
+  let highVolumeJobId = '';
 
   let dispatcherId = '';
   let arjunId = '';
@@ -546,6 +547,72 @@ test.describe('Session 4 Browser Verification (Lifecycle, Parts, Notes & Timelin
     });
     archivedAssignedJobId = archivedJob.id;
 
+    // 7. High-volume job with 105 parts and 105 notes for >100 pagination browser verification
+    // Seed timestamps relative to now() so live Part 106 recorded during the test sorts as newest.
+    const baseMs = Date.now() - 1_000_000;
+    const hvParts = Array.from({ length: 105 }, (_, idx) => {
+      const num = idx + 1;
+      return {
+        partName: `Part ${String(num).padStart(3, '0')}`,
+        quantity: '1.00',
+        recordedById: arjun.id,
+        createdAt: new Date(baseMs + num * 1000),
+      };
+    });
+    const hvNotes = Array.from({ length: 105 }, (_, idx) => {
+      const num = idx + 1;
+      return {
+        eventSequence: 2 + num,
+        actorId: arjun.id,
+        eventType: 'NOTE_ADDED',
+        metadata: { note: `Note ${String(num).padStart(3, '0')}` },
+      };
+    });
+
+    const hvJob = await prisma.job.create({
+      data: {
+        customerName: 'High Volume Facility',
+        siteAddress: '500 Pagination Blvd',
+        workDescription: 'Long-running maintenance with >100 parts and notes',
+        priority: JobPriority.NORMAL,
+        scheduledStartAt: new Date('2026-12-28T10:00:00+05:30'),
+        estimatedDurationMinutes: 120,
+        status: JobStatus.ON_SITE,
+        lastEventSequence: 107,
+        createdById: disp.id,
+        assignments: {
+          create: {
+            technicianId: arjun.id,
+            assignedById: disp.id,
+          },
+        },
+        partUsages: {
+          create: hvParts,
+        },
+        events: {
+          create: [
+            {
+              eventSequence: 1,
+              actorId: disp.id,
+              eventType: 'JOB_CREATED',
+              newStatus: JobStatus.UNASSIGNED,
+              metadata: { customerName: 'High Volume Facility' },
+            },
+            {
+              eventSequence: 2,
+              actorId: disp.id,
+              eventType: 'TECHNICIAN_ASSIGNED',
+              previousStatus: JobStatus.UNASSIGNED,
+              newStatus: JobStatus.ASSIGNED,
+              metadata: { technicianName: 'Arjun Nair', statusChanged: true },
+            },
+            ...hvNotes,
+          ],
+        },
+      },
+    });
+    highVolumeJobId = hvJob.id;
+
     const serverEnv: NodeJS.ProcessEnv = {
       ...process.env,
       NODE_ENV: 'production',
@@ -901,5 +968,147 @@ test.describe('Session 4 Browser Verification (Lifecycle, Parts, Notes & Timelin
     expect(csrfPartsRes.status).toBe(403);
     expect(csrfNotesRes.status).toBe(403);
     expect(badMethodNotesRes.status).toBe(405);
+  });
+
+  test('paginates more than 100 parts and 100 notes with retry recovery and reset on new entry without reload', async ({
+    page,
+  }) => {
+    await page.goto('/login');
+    await page.getByLabel('Email address').fill(arjunEmail);
+    await page.getByLabel('Password', { exact: true }).fill(arjunPassword);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.waitForURL('**/dashboard');
+
+    await page.goto(`/jobs/${highVolumeJobId}`);
+    await expect(page.getByText('High Volume Facility')).toBeVisible();
+
+    await page.evaluate(() => {
+      (window as unknown as { __s4PagNoReload?: boolean }).__s4PagNoReload = true;
+    });
+
+    const partsSection = page.locator('section', {
+      has: page.getByRole('heading', { name: /Parts Used/ }),
+    });
+    const notesSection = page.locator('section', {
+      has: page.getByRole('heading', { name: /Job Notes/ }),
+    });
+
+    // Initial page 1 shows latest 25 of 105 for both parts and notes
+    await expect(partsSection).toContainText('Parts Used (105)');
+    await expect(partsSection).toContainText('Showing 25 of 105');
+    await expect(partsSection).toContainText('Part 105');
+    await expect(partsSection.getByText('Part 001', { exact: true })).toHaveCount(0);
+
+    await expect(notesSection).toContainText('Job Notes (105)');
+    await expect(notesSection).toContainText('Showing 25 of 105');
+    await expect(notesSection).toContainText('Note 105');
+    await expect(notesSection.getByText('Note 001', { exact: true })).toHaveCount(0);
+
+    // Simulate transient error on Load older parts page 2, then recover via Retry
+    let failPartsPage2Once = true;
+    await page.route(`**/api/jobs/${highVolumeJobId}/parts?page=2*`, async (route) => {
+      if (failPartsPage2Once) {
+        failPartsPage2Once = false;
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Transient parts page 2 error' }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await partsSection.getByRole('button', { name: 'Load older parts' }).click();
+    await expect(partsSection.getByRole('alert')).toContainText(
+      'Transient parts page 2 error',
+    );
+    await partsSection.getByRole('button', { name: 'Retry' }).click();
+    await expect(partsSection).toContainText('Showing 50 of 105');
+
+    // Load remaining 3 pages (75 -> 100 -> 105)
+    for (const expectedShown of [75, 100, 105]) {
+      await partsSection.getByRole('button', { name: 'Load older parts' }).click();
+      await expect(partsSection).toContainText(`Showing ${expectedShown} of 105`);
+    }
+    await expect(
+      partsSection.getByRole('button', { name: 'Load older parts' }),
+    ).toHaveCount(0);
+
+    const partNames = await partsSection
+      .locator('tbody tr td:first-child')
+      .allTextContents();
+    expect(partNames).toHaveLength(105);
+    expect(new Set(partNames).size).toBe(105);
+    expect(partNames[0]).toBe('Part 001');
+    expect(partNames[104]).toBe('Part 105');
+
+    // Simulate transient error on Load older notes page 2, then recover via Retry
+    let failNotesPage2Once = true;
+    await page.route(
+      `**/api/jobs/${highVolumeJobId}/events?eventType=NOTE_ADDED&page=2*`,
+      async (route) => {
+        if (failNotesPage2Once) {
+          failNotesPage2Once = false;
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ message: 'Transient notes page 2 error' }),
+          });
+          return;
+        }
+        await route.continue();
+      },
+    );
+
+    await notesSection.getByRole('button', { name: 'Load older notes' }).click();
+    await expect(notesSection.getByRole('alert')).toContainText(
+      'Transient notes page 2 error',
+    );
+    await notesSection.getByRole('button', { name: 'Retry' }).click();
+    await expect(notesSection).toContainText('Showing 50 of 105');
+
+    for (const expectedShown of [75, 100, 105]) {
+      await notesSection.getByRole('button', { name: 'Load older notes' }).click();
+      await expect(notesSection).toContainText(`Showing ${expectedShown} of 105`);
+    }
+    await expect(
+      notesSection.getByRole('button', { name: 'Load older notes' }),
+    ).toHaveCount(0);
+
+    const noteTexts = await notesSection
+      .locator('article p')
+      .allTextContents();
+    expect(noteTexts).toHaveLength(105);
+    expect(new Set(noteTexts).size).toBe(105);
+    expect(noteTexts[0]).toBe('Note 001');
+    expect(noteTexts[104]).toBe('Note 105');
+
+    // Adding a new part resets pagination to page 1 (25 of 106) and shows Part 106 immediately
+    await partsSection.getByLabel('Part Name').fill('Part 106');
+    await partsSection.getByLabel('Quantity').fill('3.50');
+    await partsSection.getByRole('button', { name: 'Record Part' }).click();
+    await expect(partsSection).toContainText('Parts Used (106)');
+    await expect(partsSection).toContainText('Showing 25 of 106');
+    await expect(partsSection).toContainText('Part 106');
+    await expect(
+      partsSection.getByRole('button', { name: 'Load older parts' }),
+    ).toBeVisible();
+
+    // Adding a new note resets pagination to page 1 (25 of 106) and shows Note 106 immediately
+    await notesSection.getByLabel('Add Note').fill('Note 106');
+    await notesSection.getByRole('button', { name: 'Add Note' }).click();
+    await expect(notesSection).toContainText('Job Notes (106)');
+    await expect(notesSection).toContainText('Showing 25 of 106');
+    await expect(notesSection).toContainText('Note 106');
+    await expect(
+      notesSection.getByRole('button', { name: 'Load older notes' }),
+    ).toBeVisible();
+
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __s4PagNoReload?: boolean }).__s4PagNoReload,
+      ),
+    ).toBe(true);
   });
 });

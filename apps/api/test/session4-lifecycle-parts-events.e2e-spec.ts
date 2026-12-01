@@ -926,7 +926,7 @@ describe('Session 4 Lifecycle, Parts Used, Notes, Timeline & Concurrency (e2e)',
         totalPages: 2,
       });
       expect(dispPartsPage1.body.data.map((p: { id: string }) => p.id)).toEqual([
-        p1.body.id,
+        p3.body.id,
         p2.body.id,
       ]);
 
@@ -935,7 +935,7 @@ describe('Session 4 Lifecycle, Parts Used, Notes, Timeline & Concurrency (e2e)',
         .set('Authorization', `Bearer ${techOneToken}`)
         .expect(200);
       expect(techPartsPage2.body.data.map((p: { id: string }) => p.id)).toEqual([
-        p3.body.id,
+        p1.body.id,
       ]);
 
       // Atomic rollback on PART_RECORDED event insert failure
@@ -1246,6 +1246,236 @@ describe('Session 4 Lifecycle, Parts Used, Notes, Timeline & Concurrency (e2e)',
       expect(combined[0].actor.passwordHash).toBeUndefined();
       expect(assigned.id).toBe(job.id);
       expect(jobEventService).toBeDefined();
+    });
+
+    it('sanitizes persisted event metadata via strict per-event-type allowlists without leaking injected top-level or nested fields', async () => {
+      const job = await createJob({
+        scheduledStartAt: '2026-12-24T13:00:00+05:30',
+      });
+      await assignTechnician(job.id, techOneId);
+
+      // Inject events with unexpected top-level and nested secret/internal fields into PostgreSQL
+      await prisma.$transaction(async (tx) => {
+        const injectEvent = async (
+          eventType: JobEventType,
+          metadata: Record<string, unknown>,
+          previousStatus?: JobStatus,
+          newStatus?: JobStatus,
+        ) => {
+          const [{ seq }] = await tx.$queryRaw<Array<{ seq: number }>>`
+            UPDATE "jobs"
+            SET "last_event_sequence" = "last_event_sequence" + 1
+            WHERE "id" = ${job.id}::uuid
+            RETURNING "last_event_sequence" AS "seq"
+          `;
+          await tx.jobEvent.create({
+            data: {
+              jobId: job.id,
+              eventSequence: seq,
+              actorId: dispatcherId,
+              eventType,
+              previousStatus: previousStatus ?? null,
+              newStatus: newStatus ?? null,
+              metadata: metadata as never,
+            },
+          });
+        };
+
+        await injectEvent(JobEventType.JOB_UPDATED, {
+          changedFields: ['customerName', 'passwordHash', 'secretKey'],
+          changes: {
+            customerName: {
+              before: 'Old Customer',
+              after: 'New Customer',
+              secretNested: 'must-strip',
+            },
+            description: {
+              before: { injectedObject: 'must-strip' },
+              after: 'Safe description',
+            },
+            passwordHash: {
+              before: 'hash1',
+              after: 'hash2',
+            },
+          },
+          scheduleChanged: false,
+          previousScheduleVersion: 1,
+          newScheduleVersion: 1,
+          apiToken: 'top-secret-token',
+          nestedLeak: { dbUrl: 'postgres://secret' },
+        });
+
+        await injectEvent(JobEventType.PART_RECORDED, {
+          partUsageId: '00000000-0000-4000-8000-000000000111',
+          partName: 'Control Board',
+          quantity: '1.50',
+          supplierCost: 450,
+          internalPricing: { margin: 0.4 },
+        });
+
+        await injectEvent(JobEventType.NOTE_ADDED, {
+          note: 'Checked thermostat wiring.',
+          passwordHash: '$argon2id$leak',
+          nestedSecrets: { sessionCookie: 'abc' },
+        });
+
+        await injectEvent(
+          JobEventType.STATUS_CHANGED,
+          {
+            previousStatus: JobStatus.ASSIGNED,
+            newStatus: JobStatus.EN_ROUTE,
+            internalTrace: { host: '10.0.0.5' },
+          },
+          JobStatus.ASSIGNED,
+          JobStatus.EN_ROUTE,
+        );
+
+        await injectEvent(JobEventType.TECHNICIAN_ASSIGNED, {
+          assignmentId: '00000000-0000-4000-8000-000000000222',
+          technicianId: techOneId,
+          technicianName: 'S4 Tech One',
+          assignedAt: '2026-12-24T08:00:00.000Z',
+          reassignedFromAssignmentId: '00000000-0000-4000-8000-000000000221',
+          reassignedFromTechnicianId: techTwoId,
+          reassignedFromTechnicianName: 'S4 Tech Two',
+          reason: 'reassignment',
+          technicianEmail: 'private@dispatch.local',
+        });
+      });
+
+      const res = await request(server1)
+        .get(`/jobs/${job.id}/events?page=1&pageSize=25`)
+        .set('Authorization', `Bearer ${dispatcherToken}`)
+        .expect(200);
+
+      const byType = new Map<JobEventType, Record<string, unknown>>();
+      for (const item of res.body.data as Array<{
+        eventType: JobEventType;
+        metadata: Record<string, unknown>;
+      }>) {
+        if (!byType.has(item.eventType)) {
+          byType.set(item.eventType, item.metadata);
+        }
+      }
+
+      expect(byType.get(JobEventType.JOB_UPDATED)).toEqual({
+        changedFields: ['customerName'],
+        changes: {
+          customerName: { before: 'Old Customer', after: 'New Customer' },
+          description: { after: 'Safe description' },
+        },
+        scheduleChanged: false,
+        previousScheduleVersion: 1,
+        newScheduleVersion: 1,
+      });
+
+      expect(byType.get(JobEventType.PART_RECORDED)).toEqual({
+        partUsageId: '00000000-0000-4000-8000-000000000111',
+        partName: 'Control Board',
+        quantity: '1.50',
+      });
+
+      expect(byType.get(JobEventType.NOTE_ADDED)).toEqual({
+        note: 'Checked thermostat wiring.',
+      });
+
+      expect(byType.get(JobEventType.STATUS_CHANGED)).toEqual({
+        previousStatus: JobStatus.ASSIGNED,
+        newStatus: JobStatus.EN_ROUTE,
+      });
+
+      expect(byType.get(JobEventType.TECHNICIAN_ASSIGNED)).toEqual({
+        assignmentId: '00000000-0000-4000-8000-000000000222',
+        technicianId: techOneId,
+        technicianName: 'S4 Tech One',
+        assignedAt: '2026-12-24T08:00:00.000Z',
+        reassignedFromAssignmentId: '00000000-0000-4000-8000-000000000221',
+        reassignedFromTechnicianId: techTwoId,
+        reassignedFromTechnicianName: 'S4 Tech Two',
+        reason: 'reassignment',
+      });
+    });
+
+    it('paginates more than 100 parts and more than 100 notes across pages with zero skipped or duplicated records', async () => {
+      const job = await createJob({
+        customerName: 'Pagination Volume Customer',
+        scheduledStartAt: '2026-12-24T16:00:00+05:30',
+      });
+      await assignTechnician(job.id, techOneId);
+
+      const baseTime = new Date('2026-12-24T10:00:00.000Z').getTime();
+      const totalItems = 105;
+
+      // Seed 105 PartUsage rows (with tie timestamps as well as distinct timestamps) and 105 NOTE_ADDED events
+      await prisma.$transaction(async (tx) => {
+        for (let i = 1; i <= totalItems; i++) {
+          // Include intentional identical timestamps on items 50 & 51 to verify deterministic UUID tie-breaking
+          const offsetSeconds = i === 51 ? 50 : i;
+          await tx.partUsage.create({
+            data: {
+              jobId: job.id,
+              partName: `Part ${String(i).padStart(3, '0')}`,
+              quantity: '1.00',
+              recordedById: techOneId,
+              createdAt: new Date(baseTime + offsetSeconds * 1000),
+            },
+          });
+
+          const [{ seq }] = await tx.$queryRaw<Array<{ seq: number }>>`
+            UPDATE "jobs"
+            SET "last_event_sequence" = "last_event_sequence" + 1
+            WHERE "id" = ${job.id}::uuid
+            RETURNING "last_event_sequence" AS "seq"
+          `;
+          await tx.jobEvent.create({
+            data: {
+              jobId: job.id,
+              eventSequence: seq,
+              actorId: dispatcherId,
+              eventType: JobEventType.NOTE_ADDED,
+              metadata: { note: `Note ${String(i).padStart(3, '0')}` },
+            },
+          });
+        }
+      });
+
+      const fetchedPartIds: string[] = [];
+      for (let page = 1; page <= 5; page++) {
+        const res = await request(server1)
+          .get(`/jobs/${job.id}/parts?page=${page}&pageSize=25`)
+          .set('Authorization', `Bearer ${techOneToken}`)
+          .expect(200);
+        expect(res.body.meta.total).toBe(105);
+        expect(res.body.meta.totalPages).toBe(5);
+        expect(res.body.data).toHaveLength(page < 5 ? 25 : 5);
+        for (const p of res.body.data as Array<{ id: string }>) {
+          fetchedPartIds.push(p.id);
+        }
+      }
+      expect(fetchedPartIds).toHaveLength(105);
+      expect(new Set(fetchedPartIds).size).toBe(105);
+
+      const fetchedNoteSeqs: number[] = [];
+      for (let page = 1; page <= 5; page++) {
+        const res = await request(server1)
+          .get(
+            `/jobs/${job.id}/events?eventType=NOTE_ADDED&page=${page}&pageSize=25`,
+          )
+          .set('Authorization', `Bearer ${techOneToken}`)
+          .expect(200);
+        expect(res.body.meta.total).toBe(105);
+        expect(res.body.meta.totalPages).toBe(5);
+        expect(res.body.data).toHaveLength(page < 5 ? 25 : 5);
+        for (const e of res.body.data as Array<{ eventSequence: number }>) {
+          fetchedNoteSeqs.push(e.eventSequence);
+        }
+      }
+      expect(fetchedNoteSeqs).toHaveLength(105);
+      expect(new Set(fetchedNoteSeqs).size).toBe(105);
+      // Verify strictly descending sequence order across all 5 pages
+      for (let i = 1; i < fetchedNoteSeqs.length; i++) {
+        expect(fetchedNoteSeqs[i]).toBeLessThan(fetchedNoteSeqs[i - 1]);
+      }
     });
   });
 
