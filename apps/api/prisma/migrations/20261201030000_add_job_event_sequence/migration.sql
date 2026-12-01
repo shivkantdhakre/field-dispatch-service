@@ -1,3 +1,5 @@
+BEGIN;
+
 -- Add per-job monotonic event sequence counter and event sequence column
 ALTER TABLE "jobs"
   ADD COLUMN "last_event_sequence" INTEGER NOT NULL DEFAULT 0;
@@ -49,3 +51,5 @@ ALTER TABLE "job_events"
 -- Enforce strict per-job event sequence uniqueness
 CREATE UNIQUE INDEX "uq_job_events_job_sequence"
   ON "job_events"("job_id", "event_sequence");
+
+COMMIT;
