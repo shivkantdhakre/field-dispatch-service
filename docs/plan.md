@@ -209,3 +209,36 @@
 - **Session 4:** Job lifecycle transitions (`EN_ROUTE`, `ON_SITE`, `COMPLETED`), parts usage recording (`PartUsage`), completion-note & parts gate, notes and complete timeline UI viewer.
 - **Session 5:** Search/filter/sort controls on `/jobs`, bulk assignment, daily CSV dispatch export, dashboard KPIs/14-day chart, and running-late alerts/dismissal UI.
 - **Session 6:** Full demo dataset seeding, cloud deployment verification (Vercel, Render, managed PostgreSQL), and final submission wrap-up.
+
+
+---
+
+## 8. Session 3.1: Final Audit, Deterministic Event Ordering & Frontend Verification
+
+### Estimated vs. Actual Time
+- **Session 3.1 estimated time:** ~1.5 hours
+- **Session 3.1 actual time spent:** _To be filled in by author_
+
+### Corrections & Features Implemented
+- **Deterministic Per-Job Event Sequence Schema & Migration ([`20261201030000_add_job_event_sequence`](../apps/api/prisma/migrations/20261201030000_add_job_event_sequence/migration.sql)):**
+  - Added `jobs.last_event_sequence` (`INTEGER NOT NULL DEFAULT 0`, `chk_jobs_nonnegative_last_event_sequence`) and `job_events.event_sequence` (`INTEGER NOT NULL`, `chk_job_events_positive_sequence`, unique index `uq_job_events_job_sequence` on `(job_id, event_sequence)`).
+  - Temporarily disabled user trigger `trg_job_events_append_only` inside the migration transaction to backfill existing events per job via `ROW_NUMBER() OVER (PARTITION BY "job_id" ORDER BY "created_at" ASC, "id" ASC)`, updated `jobs.last_event_sequence` to each job's `MAX("event_sequence")` (or `0`), and immediately re-enabled `trg_job_events_append_only`.
+- **Centralized Event Writer (`apps/api/src/events/job-event.service.ts`, `events.module.ts`):**
+  - Created `JobEventService.recordEvent(tx, ...)` performing atomic `UPDATE "jobs" SET "last_event_sequence" = "last_event_sequence" + 1 WHERE "id" = $1::uuid RETURNING "last_event_sequence"` inside the caller's transaction and inserting `JobEvent` with the allocated `eventSequence`.
+  - Migrated all seven existing event-producing paths (`JobsService.create`, `update`, `archive`, `restore`, and `AssignmentsService.assign`, `unassign`, `reassign`) to `JobEventService`, guaranteeing `TECHNICIAN_UNASSIGNED` precedes `TECHNICIAN_ASSIGNED` with consecutive sequence numbers during atomic reassignment.
+- **Technician Directory Terminology (`apps/web/src/app/(app)/technicians/page.tsx`, `AssignmentModal.tsx`):**
+  - Changed the misleading `Availability Status` column heading on `/technicians` to `Account Status` (retaining `Active` account eligibility badges) and clarified wording in `AssignmentModal.tsx` and `/technicians` so account status is never conflated with real-time schedule availability.
+- **Automated Chromium Browser Verification (`apps/web/playwright.config.ts`, `apps/web/e2e/session3-browser.spec.ts`):**
+  - Added `@playwright/test@1.65.1` and separate `pnpm --filter web test:e2e` script (leaving backend `pnpm test` independent of Chromium) executing end-to-end flows in headless Chromium against live `next start`, `apps/api/dist/main.js`, and isolated `field_service_dispatch_test` PostgreSQL.
+
+### Tests Executed
+- **Backend Jest Suite (`pnpm test` — 10 suites, 77 tests passing against `field_service_dispatch_test` with least-privilege `dispatch_test`):**
+  - Added [`job-event-sequence.e2e-spec.ts`](../apps/api/test/job-event-sequence.e2e-spec.ts) (6 tests): sequential allocation `1..6`, atomic reassignment ordering (`TECHNICIAN_UNASSIGNED` before `TECHNICIAN_ASSIGNED`), multi-event single-transaction allocation including identical `CURRENT_TIMESTAMP` rows, multi-instance concurrent allocation without duplicates or gaps (`1..10`), transaction rollback verifying `last_event_sequence` rollback without sequence gaps, and live migration/unique-index/backfill/append-only trigger checks.
+  - All 9 prior Session 1–3 suites (71 tests) continued passing.
+- **Playwright Headless Chromium Browser Suite (`pnpm --filter web test:e2e` — 1 passed in `18.8s`):**
+  - Verified Dispatcher login, `/technicians` (`Account Status` heading, active accounts only), `/jobs/[id]` assignment modal load/assign/atomic `PATCH` replace/remove + no-reload updates, absence of assignment controls on completed/archived jobs, real PostgreSQL `409` scheduling conflict alert + conflicting job link + `Refresh job` button, Technician `/my-jobs` isolation, read-only detail view, `/jobs` and `/technicians` redirects, `404` unassigned concealment, `403` BFF enforcement, and empty `/my-jobs` state.
+- **Tooling & Build Checks:** `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `prisma migrate diff` (`No difference detected`), `pnpm typecheck`, `pnpm lint`, and `pnpm build` all passed cleanly.
+
+### Remaining Limitations
+- Cloud deployment environments (Vercel, Render, managed PostgreSQL) were not exercised in this local pass.
+- Sessions 4–6 features remain deferred.

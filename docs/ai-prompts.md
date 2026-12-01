@@ -139,3 +139,28 @@ Requested full Session 3 implementation without prematurely adding Session 4–6
 - **Preserving Session 2 `GET /jobs` vs. non-archived `/my-jobs`:** Kept `GET /jobs` unchanged (so Session 2's `auth-rbac-jobs.e2e-spec.ts` archived-assigned expectation passes) and introduced `GET /jobs/my` + `/api/my-jobs` for `/my-jobs` active non-archived technician pagination.
 - **Clock-skew protection & restore race:** Used PostgreSQL `clock_timestamp()` clamped `>= assignedAt` for `unassignedAt` (`chk_job_assignments_chronology`), and extended `JobsService.restore()` to lock active technicians and check overlaps when restoring non-completed assigned jobs.
 - **Verification results:** Passed `pnpm prisma:validate`, `pnpm prisma:status`, `pnpm prisma:generate`, `pnpm typecheck`, `pnpm lint`, `pnpm build` (`nest build` + `next build`), `pnpm test` (**9 suites, 71 tests passing** against isolated `field_service_dispatch_test` with `dispatch_test`), and live `next start` + `dist/main.js` HTTP/BFF/SSR checks. Attempted live Chrome DevTools browser verification via the `browser` subagent, which reported an environment block because Chrome remote debugging (`DevToolsActivePort`) was not active on the host.
+
+
+---
+
+## 8. Session 3.1 — Final Audit, Deterministic Event Ordering & Frontend Verification
+
+### Prompt
+Requested targeted Session 3.1 hardening and verification without starting Session 4–6 features:
+1. Verify `main` baseline (`db4f1e92ce7474e825edeb648c5943ee6291025f`), remote sync, and inspect all `jobEvent.create` call sites and UI availability terminology.
+2. Implement deterministic per-job event sequencing (`jobs.last_event_sequence`, `job_events.event_sequence`, unique `(job_id, event_sequence)`) via an additive migration with historical backfill, plus a shared `JobEventService` used by all seven existing event producers.
+3. Add comprehensive tests covering sequential allocation, reassignment ordering, multi-event transactions, multi-instance concurrency, transaction rollbacks, and migration backfill/trigger checks.
+4. Correct the misleading `Availability Status` label on `/technicians` to `Account Status` and audit frontend wording.
+5. Verify dispatcher assignment/conflict/refresh and technician `/my-jobs` flows in a real headless browser, update documentation, and commit incrementally.
+
+### What was generated / changed
+- **Schema & Migration (`apps/api/prisma/`):** Updated `schema.prisma` (`Job.lastEventSequence`, `JobEvent.eventSequence`, `@@unique([jobId, eventSequence], map: "uq_job_events_job_sequence")`) and added `migrations/20261201030000_add_job_event_sequence/migration.sql` (disabling `trg_job_events_append_only` only during the backfill `UPDATE`, syncing `last_event_sequence`, re-enabling the trigger, and adding constraints/index).
+- **Backend (`apps/api/src/`):** Added `EventsModule` / `JobEventService` (`apps/api/src/events/`) and migrated all `jobEvent.create` calls in `JobsService` and `AssignmentsService`. Updated `auth-rbac-jobs.e2e-spec.ts` transaction rollback spy to preserve Prisma `Proxy` methods (`$queryRaw`), and added `apps/api/test/job-event-sequence.e2e-spec.ts`.
+- **Frontend & Browser E2E (`apps/web/`):** Updated `/technicians` (`Account Status`) and `AssignmentModal.tsx` copy; added `@playwright/test@1.65.1`, `playwright.config.ts`, `test:e2e` script, and `e2e/session3-browser.spec.ts` using existing local `ms-playwright` Chromium; updated `.gitignore` and `eslint.config.mjs`.
+- **Docs:** Updated `docs/schema.md`, `docs/decisions.md`, `docs/architecture.md`, `docs/plan.md`, `docs/ai-prompts.md`, and `SUBMISSION.md`.
+
+### What was corrected & manually verified
+- **Trigger handling during backfill migration:** Because `trg_job_events_append_only` blocks `UPDATE` on `job_events`, the migration disables and re-enables only that user trigger inside the single migration transaction (compatible with least-privilege `dispatch_test` table ownership).
+- **Auth rollback spy compatibility (`auth-rbac-jobs.e2e-spec.ts`):** Updated the existing `{ ...tx }` mock in `auth-rbac-jobs.e2e-spec.ts` to use `new Proxy(tx, ...)` so `JobEventService`'s `$queryRaw` sequence allocation executes and rolls back cleanly inside PostgreSQL.
+- **Prisma `createdAt` behavior in test 4.3:** Verified that Prisma `@default(now())` passes JS timestamps per query (causing 7ms differences between consecutive calls in one transaction); expanded test 4.3 to verify both 3 `JobEventService` calls and 2 `CURRENT_TIMESTAMP` inserts sharing an identical DB timestamp receive consecutive sequences `1..6`.
+- **Playwright strict-mode & fixture email constraint:** Fixed a test fixture email typo tripped by `chk_users_email_normalized` and scoped navigation locators to `Primary navigation` to avoid duplicate link strict-mode matches; verified `pnpm test` (**10 suites, 77 tests**) and `pnpm --filter web test:e2e` (**1 passed in headless Chromium**), plus `prisma:validate`, `prisma:status`, `prisma:generate`, `prisma migrate diff`, `typecheck`, `lint`, and `build`.

@@ -1,6 +1,6 @@
 # Decisions
 
-This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, and 3. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
+This log records the real architectural, security, and database decisions made across Sessions 1, 2, 2.1, 2.2, 3, and 3.1. Earlier entries remain intact; where a later pass refined an existing entry, an explicit update note is appended alongside the new decision entry.
 
 ---
 
@@ -251,3 +251,12 @@ This log records the real architectural, security, and database decisions made a
 - **Rejected:** Mutating `GET /jobs` to drop archived assigned jobs (which would break existing Session 2 technician scoping guarantees on `GET /jobs`), or filtering out archived jobs client-side in Next.js (which would break server-side `total` pagination counts).
 - **Why:** Technicians viewing their active daily queue at `/my-jobs` see only active, non-archived assigned jobs with accurate PostgreSQL pagination counts and zero ability to query another technician's queue, without regressing Session 2's `GET /jobs` contract.
 - **Trade-off:** Maintains one extra narrowly scoped read route (`GET /jobs/my`) alongside `GET /jobs` (`@Get('my')` declared before `@Get(':id')` in `JobsController`).
+
+---
+
+## Decision 31 — Per-Job Monotonic Event Ordering (`last_event_sequence` & `event_sequence`)
+
+- **Chose:** Add `jobs.last_event_sequence` (`INTEGER DEFAULT 0`) and `job_events.event_sequence` (`INTEGER NOT NULL`, `UNIQUE (job_id, event_sequence)` via `uq_job_events_job_sequence`) and centralize all event writes in `JobEventService.recordEvent(tx, ...)` using atomic `UPDATE "jobs" SET "last_event_sequence" = "last_event_sequence" + 1 WHERE "id" = $1::uuid RETURNING "last_event_sequence"` inside the caller's interactive transaction.
+- **Rejected:** Ordering by `(created_at, id)` alone (since events in one transaction can share timestamps and random UUIDs do not reflect insertion order), sleeping between inserts, relying on millisecond timestamp differences, process-local JS counters, or a single global cross-job PostgreSQL `SEQUENCE`.
+- **Why:** Atomic increment-and-return on the parent `jobs` row serializes concurrent event allocations per job across scaled API replicas, assigns consecutive sequences to multi-event transactions (such as `TECHNICIAN_UNASSIGNED` followed by `TECHNICIAN_ASSIGNED` in atomic reassignment), rolls back cleanly if event insertion fails, and avoids unnecessary cross-job contention from a global sequence.
+- **Historical migration limitation & trade-off:** Migration `20261201030000_add_job_event_sequence` temporarily disabled `trg_job_events_append_only` inside its single transaction to backfill existing events via `ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY created_at ASC, id ASC)`. True insertion order for legacy pre-migration timestamp ties cannot be recovered from random UUIDs; `event_sequence` guarantees authoritative chronology for all events created after migration #4. Every new event allocation touches the parent `jobs` row inside the existing mutation transaction, so callers must continue acquiring `jobs` locks before `users` locks.
