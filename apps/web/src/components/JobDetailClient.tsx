@@ -2,20 +2,13 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   formatDateTimeInBusinessTz,
   formatScheduledWindow,
 } from '@/lib/datetime';
-import type {
-  ApiErrorBody,
-  JobRecord,
-  PaginatedPartUsagesResponse,
-  PartUsageRecord,
-  UserRole,
-} from '@/lib/types';
+import type { JobRecord, UserRole } from '@/lib/types';
 import { AssignmentModal } from './AssignmentModal';
-import { extractErrorMessage } from './ConflictAlert';
 import { PriorityBadge, StatusBadge, shortJobRef } from './JobBadges';
 import { JobDetailActions } from './JobDetailActions';
 import { JobLifecyclePanel } from './JobLifecyclePanel';
@@ -38,10 +31,9 @@ export function JobDetailClient({
   const [job, setJob] = useState<JobRecord>(initialJob);
   const [showAssignmentModal, setShowAssignmentModal] = useState(false);
 
-  const [parts, setParts] = useState<PartUsageRecord[]>([]);
   const [partsTotal, setPartsTotal] = useState(0);
-  const [isLoadingParts, setIsLoadingParts] = useState(true);
-  const [partsError, setPartsError] = useState<string | null>(null);
+  const [partsRefreshTrigger, setPartsRefreshTrigger] = useState(0);
+  const [notesRefreshTrigger, setNotesRefreshTrigger] = useState(0);
   const [timelineRefreshTrigger, setTimelineRefreshTrigger] = useState(0);
 
   const isDispatcher = role === 'DISPATCHER';
@@ -49,37 +41,9 @@ export function JobDetailClient({
   const canManageAssignments =
     isDispatcher && !isArchived && job.status !== 'COMPLETED';
 
-  const loadParts = useCallback(async () => {
-    setIsLoadingParts(true);
-    setPartsError(null);
-    try {
-      const response = await fetch(
-        `/api/jobs/${job.id}/parts?page=1&pageSize=100`,
-        { cache: 'no-store' },
-      );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        throw new Error(
-          extractErrorMessage(body, 'Failed to load recorded parts.'),
-        );
-      }
-      const payload = (await response.json()) as PaginatedPartUsagesResponse;
-      setParts(payload.data);
-      setPartsTotal(payload.meta.total);
-    } catch (error) {
-      setPartsError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load recorded parts.',
-      );
-    } finally {
-      setIsLoadingParts(false);
-    }
-  }, [job.id]);
-
-  useEffect(() => {
-    void loadParts();
-  }, [loadParts]);
+  const handlePartsTotalChange = useCallback((total: number) => {
+    setPartsTotal(total);
+  }, []);
 
   function handleJobUpdated(updated: JobRecord) {
     setJob(updated);
@@ -93,25 +57,19 @@ export function JobDetailClient({
       const fresh = (await response.json()) as JobRecord;
       setJob(fresh);
     }
-    await loadParts();
+    setPartsRefreshTrigger((prev) => prev + 1);
+    setNotesRefreshTrigger((prev) => prev + 1);
     setTimelineRefreshTrigger((prev) => prev + 1);
     router.refresh();
   }
 
-  function handlePartRecorded(createdPart: PartUsageRecord) {
-    setParts((prev) => {
-      if (prev.some((p) => p.id === createdPart.id)) {
-        return prev;
-      }
-      return [...prev, createdPart];
-    });
-    setPartsTotal((prev) => prev + 1);
+  const handlePartRecorded = useCallback(() => {
     setTimelineRefreshTrigger((prev) => prev + 1);
-  }
+  }, []);
 
-  function handleNoteAdded() {
+  const handleNoteAdded = useCallback(() => {
     setTimelineRefreshTrigger((prev) => prev + 1);
-  }
+  }, []);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -274,11 +232,8 @@ export function JobDetailClient({
         role={role}
         currentUserId={currentUserId}
         businessTimezone={businessTimezone}
-        parts={parts}
-        partsTotal={partsTotal}
-        isLoading={isLoadingParts}
-        errorMessage={partsError}
-        onRetry={() => void loadParts()}
+        refreshTrigger={partsRefreshTrigger}
+        onPartsTotalChange={handlePartsTotalChange}
         onPartRecorded={handlePartRecorded}
       />
 
@@ -287,7 +242,7 @@ export function JobDetailClient({
         role={role}
         currentUserId={currentUserId}
         businessTimezone={businessTimezone}
-        refreshTrigger={timelineRefreshTrigger}
+        refreshTrigger={notesRefreshTrigger}
         onNoteAdded={handleNoteAdded}
       />
 

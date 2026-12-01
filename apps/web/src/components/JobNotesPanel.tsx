@@ -11,6 +11,8 @@ import type {
 } from '@/lib/types';
 import { extractErrorMessage } from './ConflictAlert';
 
+const PAGE_SIZE = 25;
+
 interface JobNotesPanelProps {
   job: JobRecord;
   role: UserRole;
@@ -29,8 +31,13 @@ export function JobNotesPanel({
   onNoteAdded,
 }: JobNotesPanelProps) {
   const [notes, setNotes] = useState<JobEventRecord[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   const [noteInput, setNoteInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -42,37 +49,70 @@ export function JobNotesPanel({
     job.assignedTechnicians.some((tech) => tech.id === currentUserId);
   const canAddNote = !isArchived && (role === 'DISPATCHER' || isAssignedTech);
 
-  const loadNotes = useCallback(async () => {
-    setIsLoading(true);
-    setLoadError(null);
-    try {
-      const response = await fetch(
-        `/api/jobs/${job.id}/events?eventType=NOTE_ADDED&page=1&pageSize=100`,
-        { cache: 'no-store' },
-      );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        throw new Error(extractErrorMessage(body, 'Failed to load job notes.'));
+  const fetchNotesPage = useCallback(
+    async (targetPage: number, append: boolean) => {
+      if (append) {
+        setIsLoadingMore(true);
+        setLoadMoreError(null);
+      } else {
+        setIsLoading(true);
+        setLoadError(null);
+        setLoadMoreError(null);
       }
-      const payload = (await response.json()) as PaginatedJobEventsResponse;
-      setNotes(payload.data);
-    } catch (error) {
-      setLoadError(
-        error instanceof Error ? error.message : 'Unable to load job notes.',
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [job.id]);
+
+      try {
+        const response = await fetch(
+          `/api/jobs/${job.id}/events?eventType=NOTE_ADDED&page=${targetPage}&pageSize=${PAGE_SIZE}`,
+          { cache: 'no-store' },
+        );
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
+          throw new Error(
+            extractErrorMessage(body, 'Failed to load job notes.'),
+          );
+        }
+
+        const payload = (await response.json()) as PaginatedJobEventsResponse;
+        setPage(payload.meta.page);
+        setTotal(payload.meta.total);
+        setTotalPages(payload.meta.totalPages);
+
+        setNotes((prev) => {
+          const combined = append ? [...prev, ...payload.data] : payload.data;
+          const byId = new Map<string, JobEventRecord>();
+          for (const item of combined) {
+            byId.set(item.id, item);
+          }
+          return Array.from(byId.values()).sort(
+            (a, b) => a.eventSequence - b.eventSequence,
+          );
+        });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Unable to load job notes.';
+        if (append) {
+          setLoadMoreError(message);
+        } else {
+          setLoadError(message);
+        }
+      } finally {
+        setIsLoading(false);
+        setIsLoadingMore(false);
+      }
+    },
+    [job.id],
+  );
 
   useEffect(() => {
-    void loadNotes();
-  }, [loadNotes, refreshTrigger]);
+    void fetchNotesPage(1, false);
+  }, [fetchNotesPage, refreshTrigger]);
 
   const chronologicalNotes = useMemo(
     () => [...notes].sort((a, b) => a.eventSequence - b.eventSequence),
     [notes],
   );
+
+  const hasMore = page < totalPages;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -115,13 +155,8 @@ export function JobNotesPanel({
         return;
       }
 
-      const createdNote = body as JobEventRecord;
       setNoteInput('');
-      setNotes((prev) =>
-        prev.some((n) => n.id === createdNote.id)
-          ? prev
-          : [...prev, createdNote],
-      );
+      await fetchNotesPage(1, false);
       onNoteAdded();
     } catch {
       setSubmitError('Network error while saving note.');
@@ -141,10 +176,14 @@ export function JobNotesPanel({
             id="notes-heading"
             className="text-sm font-semibold uppercase tracking-wider text-slate-500"
           >
-            Job Notes ({chronologicalNotes.length})
+            Job Notes ({total})
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Immutable chronological field and dispatch notes.
+            Immutable chronological field and dispatch notes
+            {total > 0
+              ? ` · Showing ${chronologicalNotes.length} of ${total}`
+              : ''}
+            .
           </p>
         </div>
       </div>
@@ -159,7 +198,7 @@ export function JobNotesPanel({
           <span>{loadError}</span>
           <button
             type="button"
-            onClick={() => void loadNotes()}
+            onClick={() => void fetchNotesPage(1, false)}
             className="rounded-md border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
           >
             Retry
@@ -171,6 +210,34 @@ export function JobNotesPanel({
         </div>
       ) : (
         <div className="space-y-3">
+          {hasMore ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={isLoadingMore}
+                onClick={() => void fetchNotesPage(page + 1, true)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {isLoadingMore ? 'Loading older notes...' : 'Load older notes'}
+              </button>
+              {loadMoreError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+                >
+                  <span>{loadMoreError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchNotesPage(page + 1, true)}
+                    className="rounded border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-800 hover:bg-rose-100"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {chronologicalNotes.map((entry) => {
             const rawNote = entry.metadata?.note;
             const noteText = typeof rawNote === 'string' ? rawNote : '';
