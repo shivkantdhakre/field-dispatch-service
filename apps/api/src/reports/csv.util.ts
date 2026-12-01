@@ -1,9 +1,9 @@
-const FORMULA_TRIGGER_PATTERN = /^[\t\r ]*[=+\-@]|^[\t\r]/;
+const FORMULA_TRIGGER_PATTERN = /^[\t\r\n ]*[=+\-@]|^[\t\r\n]/;
 
 /**
  * Neutralizes untrusted spreadsheet text fields against CSV/formula injection
  * by prefixing an apostrophe when a cell begins with formula-triggering
- * characters (=, +, -, @, tab, CR), including after leading whitespace.
+ * characters (=, +, -, @, tab, CR, LF), including after leading whitespace.
  */
 export function sanitizeCsvTextCell(value: string): string {
   if (!value) {

@@ -1190,12 +1190,12 @@ describe('Session 5 Search/Filter/Sort, Dashboard, Bulk Assign, CSV Export & Lat
         },
       });
 
-      // 2026-12-10T18:29:59Z = 2026-12-10 23:59:59 IST (INCLUDED) — insert via Prisma to keep leading tab
+      // 2026-12-10T18:29:59Z = 2026-12-10 23:59:59 IST (INCLUDED) — insert via Prisma to keep leading tab/LF
       const endOfDayJob = await prisma.job.create({
         data: {
           customerName: 'Late Night Customer',
           siteAddress: '\tTab Address',
-          workDescription: 'Normal job',
+          workDescription: '\n=1+1',
           priority: JobPriority.LOW,
           scheduledStartAt: new Date('2026-12-10T18:29:59.000Z'),
           estimatedDurationMinutes: 30,
@@ -1270,7 +1270,7 @@ describe('Session 5 Search/Filter/Sort, Dashboard, Bulk Assign, CSV Export & Lat
         'LOW',
         'UNASSIGNED',
         '',
-        'Normal job',
+        '\'\n=1+1',
       ]);
 
       // Default date omitted defaults to today in APP_TIMEZONE

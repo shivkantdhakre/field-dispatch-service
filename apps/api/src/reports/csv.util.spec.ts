@@ -12,6 +12,10 @@ describe('RFC 4180 CSV Serialization & Formula-Injection Protection', () => {
     expect(sanitizeCsvTextCell('@SUM(A1:A2)')).toBe('\'@SUM(A1:A2)');
     expect(sanitizeCsvTextCell('\t=1+1')).toBe('\'\t=1+1');
     expect(sanitizeCsvTextCell('\r=1+1')).toBe('\'\r=1+1');
+    expect(sanitizeCsvTextCell('\n=1+1')).toBe('\'\n=1+1');
+    expect(sanitizeCsvTextCell('\n+2+2')).toBe('\'\n+2+2');
+    expect(sanitizeCsvTextCell('  \n=1+1')).toBe('\'  \n=1+1');
+    expect(sanitizeCsvTextCell('\nLeading LF')).toBe('\'\nLeading LF');
     expect(sanitizeCsvTextCell('  =1+1')).toBe('\'  =1+1');
 
     expect(sanitizeCsvTextCell('Acme Corp')).toBe('Acme Corp');

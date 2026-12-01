@@ -345,7 +345,7 @@ This log records the real architectural, security, and database decisions made a
 
 ## Decision 42 — RFC 4180 Daily Dispatch CSV Export & Formula-Injection Protection (Session 5)
 
-- **Chose:** Stream UTF-8 RFC 4180 CSV (`\r\n` line endings, proper quote escaping, `Cache-Control: no-store`, `Content-Disposition: attachment; filename="dispatch-YYYY-MM-DD.csv"`) from `GET /reports/daily-dispatch.csv` and BFF `/api/reports/daily-dispatch.csv` covering non-archived jobs (including `COMPLETED` jobs) within `[date 00:00, nextDate 00:00)` in `APP_TIMEZONE`, prefixing untrusted text cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` (including after leading whitespace) with `'` while leaving numeric `estimatedDurationMinutes` uncorrupted.
+- **Chose:** Stream UTF-8 RFC 4180 CSV (`\r\n` line endings, proper quote escaping, `Cache-Control: no-store`, `Content-Disposition: attachment; filename="dispatch-YYYY-MM-DD.csv"`) from `GET /reports/daily-dispatch.csv` and BFF `/api/reports/daily-dispatch.csv` covering non-archived jobs (including `COMPLETED` jobs) within `[date 00:00, nextDate 00:00)` in `APP_TIMEZONE`, prefixing untrusted text cells beginning with `=`, `+`, `-`, `@`, `\t`, `\r`, or `\n` (including after leading whitespace) with `'` while leaving numeric `estimatedDurationMinutes` uncorrupted.
 - **Rejected:** JSON-wrapping CSV responses in the BFF, omitting formula-injection neutralization, or altering numeric columns with apostrophe prefixes.
 - **Why:** Protects spreadsheet consumers from DDE/formula execution while preserving numeric sorting and exact RFC 4180 parsing across commas, quotes, newlines, and non-ASCII UTF-8 text.
 
