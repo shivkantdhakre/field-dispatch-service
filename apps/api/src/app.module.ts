@@ -8,8 +8,10 @@ import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 import { validateEnv } from './common/config/env.config';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { EventsModule } from './events/events.module';
 import { HealthModule } from './health/health.module';
 import { JobsModule } from './jobs/jobs.module';
+import { PartsModule } from './parts/parts.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { UsersModule } from './users/users.module';
 
@@ -30,6 +32,8 @@ import { UsersModule } from './users/users.module';
     AuthModule,
     JobsModule,
     AssignmentsModule,
+    PartsModule,
+    EventsModule,
   ],
   providers: [
     {
