@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import {
   buildIsoDateTimeInBusinessTz,
   extractDateAndTimeInBusinessTz,
@@ -136,6 +137,7 @@ export function JobForm({
       }
 
       const saved = (await response.json()) as JobRecord;
+      notifyLateAlertsChanged();
       router.push(`/jobs/${saved.id}`);
       router.refresh();
     } catch {

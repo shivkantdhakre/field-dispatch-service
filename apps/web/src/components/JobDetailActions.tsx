@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import type { JobRecord, UserRole } from '@/lib/types';
 
 export function JobDetailActions({
@@ -39,6 +40,7 @@ export function JobDetailActions({
         throw new Error(body?.message || `Failed to ${action} job`);
       }
       const updated = (await response.json().catch(() => null)) as JobRecord | null;
+      notifyLateAlertsChanged();
       if (updated && onJobUpdated) {
         onJobUpdated(updated);
       } else {

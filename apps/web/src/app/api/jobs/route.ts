@@ -2,13 +2,36 @@ import { NextRequest } from 'next/server';
 import {
   forwardJsonToBackend,
   noStoreJson,
+  readJsonObjectBody,
   verifySameOriginRequest,
 } from '@/lib/bff';
 
+const ALLOWED_JOB_LIST_PARAMS = [
+  'page',
+  'pageSize',
+  'includeArchived',
+  'search',
+  'status',
+  'priority',
+  'technicianId',
+  'scheduledDateFrom',
+  'scheduledDateTo',
+  'sortBy',
+  'sortOrder',
+] as const;
+
 export async function GET(request: NextRequest) {
-  const query = request.nextUrl.search;
+  const filteredParams = new URLSearchParams();
+  for (const key of ALLOWED_JOB_LIST_PARAMS) {
+    const val = request.nextUrl.searchParams.get(key);
+    if (val !== null) {
+      filteredParams.set(key, val);
+    }
+  }
+
+  const queryString = filteredParams.toString();
   const result = await forwardJsonToBackend({
-    path: `/jobs${query}`,
+    path: queryString ? `/jobs?${queryString}` : '/jobs',
     method: 'GET',
     requireAuth: true,
   });
@@ -22,17 +45,15 @@ export async function POST(request: NextRequest) {
     return originError;
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return noStoreJson({ message: 'Invalid JSON request body' }, 400);
+  const parsed = await readJsonObjectBody(request);
+  if (!parsed.ok) {
+    return parsed.response;
   }
 
   const result = await forwardJsonToBackend({
     path: '/jobs',
     method: 'POST',
-    body,
+    body: parsed.body,
     requireAuth: true,
   });
 

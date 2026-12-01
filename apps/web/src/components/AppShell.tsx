@@ -2,14 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState } from 'react';
-import type { SafeUser } from '@/lib/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { LATE_ALERTS_CHANGED_EVENT } from '@/lib/alerts-events';
+import type { PaginatedLateAlertsResponse, SafeUser } from '@/lib/types';
 
 interface NavItem {
   label: string;
-  href?: string;
+  href: string;
   badge?: string;
-  disabled?: boolean;
+  isAlertBadge?: boolean;
+  alertCount?: number | null;
 }
 
 export function AppShell({
@@ -24,19 +26,104 @@ export function AppShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [lateAlertCount, setLateAlertCount] = useState<number | null>(null);
 
-  const navItems: NavItem[] =
-    user.role === 'DISPATCHER'
-      ? [
-          { label: 'Dashboard', href: '/dashboard', badge: 'Overview' },
-          { label: 'All Jobs', href: '/jobs' },
-          { label: 'Technicians', href: '/technicians' },
-          { label: 'Bulk Dispatch', disabled: true, badge: 'Session 5' },
-          { label: 'Alerts', disabled: true, badge: 'Session 5' },
-        ]
-      : [
-          { label: 'My Jobs', href: '/my-jobs' },
-        ];
+  const isDispatcher = user.role === 'DISPATCHER';
+  const lastBadgeFetchAtRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  const refreshLateAlertBadge = useCallback(
+    async (force = false) => {
+      if (!isDispatcher) {
+        return;
+      }
+
+      const now = Date.now();
+      if (!force && now - lastBadgeFetchAtRef.current < 400) {
+        return;
+      }
+      lastBadgeFetchAtRef.current = now;
+
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+
+      try {
+        const response = await fetch('/api/late-alerts?page=1&pageSize=1', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          return;
+        }
+        const payload = (await response.json()) as PaginatedLateAlertsResponse;
+        if (typeof payload?.meta?.total === 'number') {
+          setLateAlertCount(payload.meta.total);
+        }
+      } catch {
+        // Ignore aborted or transient background badge refresh errors
+      }
+    },
+    [isDispatcher],
+  );
+
+  // Refresh on mount and whenever navigating between app routes
+  useEffect(() => {
+    if (!isDispatcher) {
+      return;
+    }
+    void refreshLateAlertBadge(true);
+  }, [isDispatcher, pathname, refreshLateAlertBadge]);
+
+  // Refresh when tab becomes visible, regains focus, or after dismissals
+  useEffect(() => {
+    if (!isDispatcher) {
+      return;
+    }
+
+    const handleFocus = () => {
+      void refreshLateAlertBadge(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshLateAlertBadge(false);
+      }
+    };
+
+    const handleAlertsChanged = () => {
+      void refreshLateAlertBadge(true);
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener(LATE_ALERTS_CHANGED_EVENT, handleAlertsChanged);
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener(LATE_ALERTS_CHANGED_EVENT, handleAlertsChanged);
+      activeAbortRef.current?.abort();
+    };
+  }, [isDispatcher, refreshLateAlertBadge]);
+
+  const navItems: NavItem[] = isDispatcher
+    ? [
+        { label: 'Dashboard', href: '/dashboard', badge: 'Overview' },
+        { label: 'All Jobs', href: '/jobs' },
+        { label: 'Technicians', href: '/technicians' },
+        { label: 'Bulk Dispatch', href: '/bulk-dispatch' },
+        {
+          label: 'Alerts',
+          href: '/alerts',
+          isAlertBadge: true,
+          alertCount: lateAlertCount,
+        },
+      ]
+    : [
+        { label: 'Dashboard', href: '/dashboard' },
+        { label: 'My Jobs', href: '/my-jobs' },
+      ];
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -68,26 +155,12 @@ export function AppShell({
 
         <nav className="space-y-1 p-3" aria-label="Primary navigation">
           {navItems.map((item) => {
-            if (item.disabled || !item.href) {
-              return (
-                <div
-                  key={item.label}
-                  aria-disabled="true"
-                  className="flex cursor-not-allowed items-center justify-between rounded-lg px-3 py-2 text-sm text-slate-500"
-                >
-                  <span>{item.label}</span>
-                  {item.badge ? (
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </div>
-              );
-            }
-
             const isActive =
               pathname === item.href ||
               (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`));
+
+            const alertCount = item.alertCount ?? null;
+            const hasAlerts = alertCount !== null && alertCount > 0;
 
             return (
               <Link
@@ -101,7 +174,27 @@ export function AppShell({
                 }`}
               >
                 <span>{item.label}</span>
-                {item.badge ? (
+                {item.isAlertBadge ? (
+                  <span
+                    data-testid="alerts-nav-badge"
+                    aria-label={
+                      alertCount === null
+                        ? 'Loading active late alerts count'
+                        : `${alertCount} active late alerts`
+                    }
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                      hasAlerts
+                        ? isActive
+                          ? 'bg-white text-rose-700'
+                          : 'bg-rose-500 text-white'
+                        : isActive
+                          ? 'bg-sky-500 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {alertCount === null ? '—' : alertCount}
+                  </span>
+                ) : item.badge ? (
                   <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
                     {item.badge}
                   </span>
@@ -125,12 +218,12 @@ export function AppShell({
             </button>
             <span
               className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                user.role === 'DISPATCHER'
+                isDispatcher
                   ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200'
                   : 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
               }`}
             >
-              {user.role === 'DISPATCHER' ? 'Dispatcher' : 'Technician'}
+              {isDispatcher ? 'Dispatcher' : 'Technician'}
             </span>
           </div>
 
