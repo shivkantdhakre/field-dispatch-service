@@ -390,18 +390,58 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     test.setTimeout(90_000);
 
     const pageErrors: string[] = [];
+    const runtimeConsoleErrors: string[] = [];
+    let expectHttpError = false;
     page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error' && !expectHttpError) {
+        runtimeConsoleErrors.push(msg.text());
+      }
+    });
 
-    // 1. Landing hero image & login password visibility + inline error banner
+    // 0. Production build conceals /dev/break-ui cleanly with 404
+    expectHttpError = true;
+    const devResp = await page.goto('/dev/break-ui');
+    expect(devResp?.status()).toBe(404);
+    expectHttpError = false;
+
+    // 1. Landing hero photos, discovery controls, interactive conflict guard & team portraits
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
-    const heroImg = page.locator('main img').first();
-    await expect(heroImg).toBeVisible();
-    const imgLoaded = await heroImg.evaluate((el) => {
-      const img = el as HTMLImageElement;
-      return img.complete && img.naturalWidth > 0;
-    });
-    expect(imgLoaded).toBe(true);
+    await expect(
+      page.getByRole('heading', { level: 1, name: /Field dispatch/i }),
+    ).toBeVisible();
+
+    const landingImgs = page.locator('main img');
+    const imgCount = await landingImgs.count();
+    expect(imgCount).toBeGreaterThanOrEqual(15);
+    for (let i = 0; i < imgCount; i += 1) {
+      const img = landingImgs.nth(i);
+      const loaded = await img.evaluate((el) => {
+        const node = el as HTMLImageElement;
+        return node.complete && node.naturalWidth > 0;
+      });
+      expect(loaded, `Expected landing image #${i} to finish loading`).toBe(true);
+    }
+
+    await expect(page.locator('a[href="/login"]')).toHaveCount(1);
+
+    await expect(
+      page.getByText('409 Conflict blocked before double-booking.'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Priya (Open)' }).click();
+    await expect(
+      page.getByText('Assigned cleanly · Schedule v4 synced.'),
+    ).toBeVisible();
+
+    await page
+      .getByLabel('Filter service discipline')
+      .selectOption('electrical');
+    await expect(page.getByText('Highlighting: Electrical Panels')).toBeVisible();
+    await page.getByRole('button', { name: 'View all disciplines' }).click();
+    await expect(page.getByText('Highlighting:')).toHaveCount(0);
+    await page.getByRole('button', { name: 'HVAC Repair' }).click();
+    await expect(page.getByText('Highlighting: HVAC & Climate')).toBeVisible();
     await assertNoHorizontalOverflow(page, '/ @ 1440x900');
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -417,10 +457,12 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     await page.getByRole('button', { name: 'Hide password' }).click();
     await expect(passwordInput).toHaveAttribute('type', 'password');
 
+    expectHttpError = true;
     await page.getByLabel('Email address').fill('invalid@dispatch.local');
     await passwordInput.fill('WrongPassword!123');
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.locator('form [role="alert"]')).toBeVisible();
+    expectHttpError = false;
 
     // 2. Dispatcher sign-in -> verify all 5 viewports & table action visibility
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -430,6 +472,17 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     await page.waitForURL('**/dashboard');
 
     await expect(page.getByTestId('kpi-active-jobs')).toBeVisible();
+    const dispatchBoard = page.getByRole('region', { name: 'Dispatch Board' });
+    await expect(dispatchBoard).toBeVisible();
+    await expect(
+      dispatchBoard.getByText('Koramangala Precision Labs').first(),
+    ).toBeVisible();
+    await dispatchBoard.getByRole('button', { name: 'Assign' }).first().click();
+    const boardModal = page.getByRole('dialog');
+    await expect(boardModal).toBeVisible();
+    await boardModal.getByRole('button', { name: 'Close' }).click();
+    await expect(boardModal).toHaveCount(0);
+
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await assertNoHorizontalOverflow(page, `/dashboard @ ${vp.name}`);
@@ -508,21 +561,64 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
       await assertNoHorizontalOverflow(page, `${route} @ 390x844`);
     }
 
+    // Dispatcher Command Palette (Ctrl+K) + Account Status column + DTO field parity (>120 char customer, 10 min duration)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.keyboard.press('Control+k');
+    const cmdDialog = page.getByRole('dialog');
+    await expect(cmdDialog).toBeVisible();
+    await expect(cmdDialog.getByText('Create Service Job')).toBeVisible();
+    await cmdDialog.getByText('Alerts', { exact: true }).click();
+    await expect(page).toHaveURL(/\/alerts$/, { timeout: 15000 });
+    await assertNoHorizontalOverflow(page, '/alerts @ 1440x900');
+
+    await page.goto('/technicians');
+    await expect(page.getByRole('columnheader', { name: 'Account Status' })).toBeVisible();
+    await assertNoHorizontalOverflow(page, '/technicians @ 1440x900');
+
+    await page.goto('/jobs/new');
+    const longCustomerName =
+      'Nordkapp Cryogenics Consortium Regional Bio-Containment Wing B Precision Facility Verification Suite Alpha Bravo Charlie Delta Echo Foxtrot 180';
+    expect(longCustomerName.length).toBeGreaterThan(120);
+    await page.getByLabel('Customer name').fill(longCustomerName);
+    await page.getByLabel('Site address').fill('740 Precision Logistics Ave, Wing C');
+    await page.getByLabel('Work description').fill('Short calibration check & <script>alert(1)</script> safe escape.');
+    const tomorrow = new Date(Date.now() + 24 * 3600_000).toISOString().slice(0, 10);
+    await page.getByLabel('Scheduled date').fill(tomorrow);
+    await page.getByLabel('Estimated duration (minutes)').fill('10');
+    await page.getByRole('button', { name: 'Create Job' }).click();
+    await expect(page).toHaveURL(/\/jobs\/[0-9a-f-]+$/, { timeout: 15000 });
+    await expect(page.getByRole('heading', { name: longCustomerName })).toBeVisible();
+    await expect(page.getByText('10 minutes')).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(page, '/jobs/new-long-customer @ 390x844');
+
     // Sign out dispatcher
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: /Meera Deshmukh/ }).click();
     await page.getByRole('menuitem', { name: 'Sign out' }).click();
     await page.waitForURL('**/login');
 
-    // 5. Technician sign-in with prefers-reduced-motion: reduce + My Jobs viewport checks
+    // 5. Technician sign-in with prefers-reduced-motion: reduce + My Jobs viewport checks + Command Palette scoping
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.getByLabel('Email address').fill(arjunEmail);
     await page.getByLabel('Password', { exact: true }).fill(arjunPass);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.waitForURL('**/dashboard');
     await expect(
+      page.getByRole('region', { name: 'Next active visit' }),
+    ).toBeVisible();
+    await expect(
       page.getByText('Apex Multi-Specialty Diagnostic & Critical Care Wing').first(),
     ).toBeVisible();
+
+    await page.keyboard.press('Control+k');
+    const techCmd = page.getByRole('dialog');
+    await expect(techCmd).toBeVisible();
+    await expect(techCmd.getByText('My Jobs')).toBeVisible();
+    await expect(techCmd.getByText('Bulk Dispatch')).toHaveCount(0);
+    await expect(techCmd.getByText('Create Service Job')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(techCmd).toHaveCount(0);
 
     await page.goto('/my-jobs');
     for (const vp of VIEWPORTS) {
@@ -558,5 +654,6 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     await expect(page.locator('main svg').first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
+    expect(runtimeConsoleErrors).toEqual([]);
   });
 });

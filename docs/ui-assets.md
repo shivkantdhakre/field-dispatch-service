@@ -1,34 +1,43 @@
-# Visual & Brand Assets (`docs/ui-assets.md`)
+# UI Assets Inventory
 
-**Branch:** `ui/complete-redesign`
+All visual assets were created specifically for this redesign, optimized into WebP format under `apps/web/public/images/`, verified to load with `naturalWidth > 0`, and rendered without fabricated screenshots, watermarks, or ungrounded stock links.
 
----
+## 1. Brand Identity
+- `apps/web/src/components/BrandMark.tsx` & `apps/web/src/app/icon.svg`: Geometric four-point field dispatch spark with dual synchronized route arcs in royal cobalt (`#1D4ED8`), sky blue (`#38BDF8` / `#93C5FD`), and butter yellow (`#FEF08A` / `#FACC15`).
 
-## 1. Bespoke Brand Identity & App Icon
+## 2. Fanned Hero Portraits & Sky Clouds (`WebP`)
+Located in `apps/web/public/images/hero/`:
+- `sky-clouds.webp` (`1600x720` RGBA WebP): Layered volumetric cumulus backdrop framing the fanned hero portraits against `.fsd-hero-sky`
+- `tech-hvac.webp` (`600x800`)
+- `tech-electrical.webp` (`600x800`)
+- `tech-lead.webp` (`600x800`)
+- `tech-plumbing.webp` (`600x800`)
+- `tech-maintenance.webp` (`600x800`)
 
-| Asset | File Path | Format & Dimensions | Usage & Accessibility |
-|---|---|---|---|
-| Dispatch Relay App Icon / Favicon | [`apps/web/src/app/icon.svg`](../apps/web/src/app/icon.svg) | SVG (`64×64` viewBox) | Next.js App Router native icon (`#0E1726` container with dual routed cobalt `#38BDF8` & amber `#F59E0B` waypoint paths) |
-| Reusable Brand Mark Component | [`apps/web/src/components/BrandMark.tsx`](../apps/web/src/components/BrandMark.tsx) | Inline React SVG (`sm`/`md`/`lg`) | Used in public entry `/`, login `/login`, and dark sidebar header (`aria-hidden="true"` beside live brand label) |
+## 3. Service Discipline & Workflow Photography (`880x656` WebP)
+Located in `apps/web/public/images/services/`:
+- `cleaning.webp`: Facility cleaning & sanitization (`Facility Cleaning`)
+- `electrical.webp`: Commercial panel diagnostics (`Electrical Panels`)
+- `plumbing.webp`: Manifold valve & pressurized piping (`Plumbing Systems`)
+- `hvac.webp`: Rooftop chiller gauge inspection (`HVAC & Climate`)
+- `inspection.webp`: Field safety audit checklist (`Safety Audits`)
+- `dispatch-coordinator.webp`: Dispatcher planning screen (`Step 01`)
+- `field-diagnostics.webp`: Field execution & closing sign-off (`Step 03`)
 
----
+## 4. Team Roster Circular Portraits (`400x400` WebP)
+Located in `apps/web/public/images/team/` and mapped via `apps/web/src/lib/technician-avatars.ts`:
+- `arjun-nair.webp`
+- `priya-sharma.webp`
+- `rohan-das.webp`
+- `ananya-iyer.webp`
+- `vikram-patel.webp` (re-cropped cleanly from facility cleaning scene to eliminate gauge edge artifact)
 
-## 2. Generated Architectural Editorial Hero Asset
-
-| Asset | File Path | Dimensions & Weight | Usage & Optimization |
-|---|---|---|---|
-| Field Operations Hero Artwork | [`apps/web/public/images/dispatch-ops-hero.jpg`](../apps/web/public/images/dispatch-ops-hero.jpg) | `1376 × 768` JPEG (`462,709 bytes`) | Generated via `image-generator` subagent strictly aligned to our palette (`#F4F6F9`, `#0E1726`, `#1D4ED8`, `#0F766E`, `#D97706`) with zero embedded gibberish text; visually inspected prior to integration and rendered via Next.js `<Image>` (automatic WebP/AVIF negotiation, explicit dimensions, zero layout shift, descriptive `alt` text on `/`) |
-
----
-
-## 3. Custom Geometric Empty & Error State Illustrations
-
-Authored cleanly inside [`apps/web/src/components/illustrations/DispatchVisuals.tsx`](../apps/web/src/components/illustrations/DispatchVisuals.tsx) (`aria-hidden="true"` alongside explicit semantic headings & recovery actions):
-
-| Component | Surface Coverage | Palette / Motif |
-|---|---|---|
-| `NoJobsIllustration` | `/jobs`, `/bulk-dispatch`, `/my-jobs` empty queue / zero search results | Dashed slot placeholder + cobalt `+` action indicator |
-| `NoAlertsIllustration` | `/alerts` zero active late jobs | Emerald `#F0FDF4` card + verified checkmark seal |
-| `NoPartsIllustration` | `JobPartsPanel` when zero parts recorded yet | Geometric service wrench + part ledger lines |
-| `NoTimelineIllustration` | `JobTimelinePanel` when timeline/events empty or loading fallback | Deterministic sequence spine nodes (`#1D4ED8` -> `#94A3B8`) |
-| `UnavailableStateIllustration` | `/jobs/[id]` (`Job Unavailable` / `404` concealment), `not-found.tsx`, `error.tsx`, `/jobs/[id]/edit` archived block | High-contrast alert ring inside `#FEF2F2` perimeter card |
+## 5. Custom Empty, Unavailable & Success State SVGs
+Maintained in `apps/web/src/components/illustrations/DispatchVisuals.tsx` using unified `#1D4ED8` / `#DBEAFE` / `#FEF08A` / `#0B1D3A` brand fills and strokes:
+- `NoJobsIllustration`
+- `EmptyFilterIllustration`
+- `NoAlertsIllustration`
+- `NoPartsIllustration`
+- `NoTimelineIllustration`
+- `UnavailableStateIllustration`
+- `SuccessStateIllustration`
