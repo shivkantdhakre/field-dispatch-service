@@ -1,91 +1,108 @@
 import {
-  AlertOctagon,
-  ArrowDownCircle,
-  ArrowUpCircle,
+  AlertTriangle,
+  ArrowUp,
   CheckCircle2,
   CircleDashed,
-  MinusCircle,
-  Truck,
+  Clock,
+  Minus,
+  Navigation,
   UserCheck,
   Wrench,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import type { JobPriority, JobStatus } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
-const PRIORITY_STYLE: Record<
+const PRIORITY_STYLES: Record<
   JobPriority,
-  { classes: string; Icon: typeof MinusCircle }
+  { label: string; badge: string; icon: typeof Minus }
 > = {
   LOW: {
-    classes: 'border-[#CBD5E1] bg-[#F8FAFC] text-[#475569]',
-    Icon: ArrowDownCircle,
+    label: 'Low',
+    badge: 'border-[#DCE6F5] bg-[#F5F8FD] text-[#475569]',
+    icon: Minus,
   },
   NORMAL: {
-    classes: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
-    Icon: MinusCircle,
+    label: 'Normal',
+    badge: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
+    icon: Clock,
   },
   HIGH: {
-    classes: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
-    Icon: ArrowUpCircle,
+    label: 'High',
+    badge: 'border-[#FDE047] bg-[#FEF9C3] text-[#854D0E]',
+    icon: ArrowUp,
   },
   URGENT: {
-    classes: 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]',
-    Icon: AlertOctagon,
+    label: 'Urgent',
+    badge: 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]',
+    icon: AlertTriangle,
   },
 };
 
-const STATUS_META: Record<
+const STATUS_STYLES: Record<
   JobStatus,
-  { label: string; classes: string; Icon: typeof CircleDashed }
+  { label: string; badge: string; dot: string; icon: typeof CircleDashed }
 > = {
   UNASSIGNED: {
     label: 'Unassigned',
-    classes: 'border-[#CBD5E1] bg-[#F1F5F9] text-[#334155]',
-    Icon: CircleDashed,
+    badge: 'border-[#DCE6F5] bg-[#F5F8FD] text-[#334155]',
+    dot: 'bg-[#64748B]',
+    icon: CircleDashed,
   },
   ASSIGNED: {
     label: 'Assigned',
-    classes: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
-    Icon: UserCheck,
+    badge: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
+    dot: 'bg-[#1D4ED8]',
+    icon: UserCheck,
   },
   EN_ROUTE: {
     label: 'En Route',
-    classes: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
-    Icon: Truck,
+    badge: 'border-[#FDE047] bg-[#FEF9C3] text-[#854D0E]',
+    dot: 'bg-[#CA8A04]',
+    icon: Navigation,
   },
   ON_SITE: {
     label: 'On Site',
-    classes: 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]',
-    Icon: Wrench,
+    badge: 'border-[#BAE6FD] bg-[#E0F2FE] text-[#0369A1]',
+    dot: 'bg-[#0284C7]',
+    icon: Wrench,
   },
   COMPLETED: {
     label: 'Completed',
-    classes: 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]',
-    Icon: CheckCircle2,
+    badge: 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]',
+    dot: 'bg-[#15803D]',
+    icon: CheckCircle2,
   },
 };
 
 export function PriorityBadge({ priority }: { priority: JobPriority }) {
-  const { classes, Icon } = PRIORITY_STYLE[priority];
+  const cfg = PRIORITY_STYLES[priority];
+  const Icon = cfg.icon;
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase ${classes}`}
+    <Badge
+      className={cn(
+        'text-[11px] font-bold tracking-wide uppercase',
+        cfg.badge,
+      )}
     >
       <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
-      {priority}
-    </span>
+      <span>{cfg.label}</span>
+    </Badge>
   );
 }
 
 export function StatusBadge({ status }: { status: JobStatus }) {
-  const meta = STATUS_META[status];
-  const Icon = meta.Icon;
+  const cfg = STATUS_STYLES[status];
+  const Icon = cfg.icon;
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-semibold ${meta.classes}`}
-    >
-      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      {meta.label}
-    </span>
+    <Badge className={cn('text-xs font-semibold', cfg.badge)}>
+      <span
+        aria-hidden="true"
+        className={cn('h-1.5 w-1.5 rounded-full', cfg.dot)}
+      />
+      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>{cfg.label}</span>
+    </Badge>
   );
 }
 

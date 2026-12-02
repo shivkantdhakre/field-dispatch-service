@@ -15,11 +15,14 @@ import {
   extractConflictDetails,
 } from '@/components/ConflictAlert';
 import { StatusBadge, shortJobRef } from '@/components/JobBadges';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { ModalDialog } from '@/components/ui/ModalDialog';
-import { Select } from '@/components/ui/Select';
+import { Select } from '@/components/ui/select';
 import { formatDateTimeInBusinessTz, formatScheduledWindow } from '@/lib/datetime';
+import { getUserInitials } from '@/lib/format';
+import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
 import type {
   ActiveTechnicianSummary,
   AssignedTechnicianSummary,
@@ -255,7 +258,7 @@ export function AssignmentModal({
       ariaLabel="Manage technician assignments"
       title="Manage Technician Assignments"
     >
-      <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-[#DCE2EA] bg-white px-6 py-4">
+      <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-[#DCE6F5] bg-white px-6 py-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs font-semibold text-[#64748B]">
@@ -263,7 +266,7 @@ export function AssignmentModal({
             </span>
             <StatusBadge status={job.status} />
           </div>
-          <h2 className="mt-1.5 text-lg font-bold text-[#0F172A]">
+          <h2 className="mt-1.5 text-lg font-bold text-[#0B1D3A]">
             Manage Technician Assignments
           </h2>
           <p className="tabular-nums mt-0.5 text-xs text-[#475569]">
@@ -310,12 +313,12 @@ export function AssignmentModal({
         ) : null}
 
         <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+          <h3 className="text-xs font-semibold text-[#475569]">
             Assigned Technicians ({job.assignedTechnicians.length})
           </h3>
 
           {job.assignedTechnicians.length === 0 ? (
-            <p className="mt-2.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#64748B]">
+            <p className="mt-2.5 rounded-xl border border-dashed border-[#B6C8E2] bg-[#F5F8FD] px-4 py-3.5 text-sm text-[#64748B]">
               No technicians currently assigned. Job status is Unassigned.
             </p>
           ) : (
@@ -325,26 +328,37 @@ export function AssignmentModal({
                   replacingAssignmentId === tech.assignmentId;
                 const isRemoving = removingAssignmentId === tech.assignmentId;
                 const candidates = replacementCandidates(tech.id);
+                const visual = getTechnicianProfileVisual(tech.name);
 
                 return (
                   <li
                     key={tech.assignmentId || tech.id}
-                    className="rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] p-3.5"
+                    className="rounded-xl border border-[#DCE6F5] bg-[#F5F8FD] p-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-bold text-[#0F172A]">
-                          {tech.name}
-                        </p>
-                        {tech.assignedAt ? (
-                          <p className="tabular-nums text-xs text-[#64748B]">
-                            Assigned{' '}
-                            {formatDateTimeInBusinessTz(
-                              tech.assignedAt,
-                              businessTimezone,
-                            )}
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Avatar className="h-8 w-8">
+                          {visual ? (
+                            <AvatarImage src={visual.avatarUrl} alt={tech.name} />
+                          ) : null}
+                          <AvatarFallback className="text-[11px]">
+                            {getUserInitials(tech.name)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#0B1D3A]">
+                            {tech.name}
                           </p>
-                        ) : null}
+                          {tech.assignedAt ? (
+                            <p className="tabular-nums text-xs text-[#64748B]">
+                              Assigned{' '}
+                              {formatDateTimeInBusinessTz(
+                                tech.assignedAt,
+                                businessTimezone,
+                              )}
+                            </p>
+                          ) : null}
+                        </div>
                       </div>
 
                       {tech.assignmentId ? (
@@ -390,7 +404,7 @@ export function AssignmentModal({
                     </div>
 
                     {isReplacing ? (
-                      <div className="mt-3 flex flex-col gap-2 border-t border-[#E2E8F0] pt-3 sm:flex-row sm:items-center">
+                      <div className="mt-3 flex flex-col gap-2 border-t border-[#DCE6F5] pt-3 sm:flex-row sm:items-center">
                         <div className="min-w-0 flex-1">
                           <Select
                             aria-label={`Replacement technician for ${tech.name}`}
@@ -454,8 +468,8 @@ export function AssignmentModal({
           )}
         </div>
 
-        <div className="border-t border-[#E2E8F0] pt-5">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+        <div className="border-t border-[#DCE6F5] pt-5">
+          <h3 className="text-xs font-semibold text-[#475569]">
             Add Technician
           </h3>
 
@@ -503,7 +517,7 @@ export function AssignmentModal({
                 </div>
 
                 <Button
-                  variant="dark"
+                  variant="primary"
                   size="md"
                   disabled={isSubmitting || isLoadingTechs || !selectedTechId}
                   onClick={() => void handleAssign()}

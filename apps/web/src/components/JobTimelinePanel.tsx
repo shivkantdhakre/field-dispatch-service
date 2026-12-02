@@ -18,7 +18,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { NoTimelineIllustration } from '@/components/illustrations/DispatchVisuals';
-import { Button } from '@/components/ui/Button';
+import { Button } from '@/components/ui/button';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type {
   JobEventRecord,
@@ -118,7 +118,7 @@ function getEventPresentation(event: JobEventRecord): {
           : 'Technician';
       return {
         label: 'Technician unassigned',
-        badgeClass: 'border-[#CBD5E1] bg-[#F8FAFC] text-[#475569]',
+        badgeClass: 'border-[#B6C8E2] bg-[#F5F8FD] text-[#475569]',
         detail: `Removed ${techName}`,
         Icon: UserMinus,
       };
@@ -171,7 +171,7 @@ function getEventPresentation(event: JobEventRecord): {
     default:
       return {
         label: event.eventType,
-        badgeClass: 'border-[#CBD5E1] bg-[#F8FAFC] text-[#475569]',
+        badgeClass: 'border-[#B6C8E2] bg-[#F5F8FD] text-[#475569]',
         detail: null,
         Icon: History,
       };
@@ -256,7 +256,7 @@ export function JobTimelinePanel({
         <div>
           <h2
             id="immutable-timeline-heading"
-            className="text-base font-bold text-[#0F172A]"
+            className="text-base font-bold text-[#0B1D3A]"
           >
             Immutable Timeline ({total})
           </h2>
@@ -281,7 +281,7 @@ export function JobTimelinePanel({
 
       <div className="mt-4">
         {isInitialLoading ? (
-          <div className="h-32 animate-pulse rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]" />
+          <div className="h-32 animate-pulse rounded-xl border border-[#DCE6F5] bg-[#F5F8FD]" />
         ) : loadError ? (
           <div
             role="alert"
@@ -298,14 +298,14 @@ export function JobTimelinePanel({
             </Button>
           </div>
         ) : events.length === 0 ? (
-          <div className="flex flex-col items-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center">
+          <div className="flex flex-col items-center rounded-xl border border-dashed border-[#B6C8E2] bg-[#F5F8FD] p-6 text-center">
             <NoTimelineIllustration />
             <p className="mt-2 text-xs font-semibold text-[#475569]">
               No timeline events recorded yet.
             </p>
           </div>
         ) : (
-          <ol className="relative space-y-3 border-l border-[#DCE2EA] ml-2.5 pl-4">
+          <ol className="relative space-y-3 border-l border-[#DCE6F5] ml-2.5 pl-4">
             {events.map((ev) => {
               const info = getEventPresentation(ev);
               const Icon = info.Icon;
@@ -318,7 +318,7 @@ export function JobTimelinePanel({
                     <span className="h-1.5 w-1.5 rounded-full bg-[#1D4ED8]" />
                   </span>
 
-                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                  <div className="rounded-lg bg-[#F5F8FD] p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-[11px] font-semibold text-[#64748B]">
@@ -333,6 +333,11 @@ export function JobTimelinePanel({
                           <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
                           {info.label}
                         </span>
+                        {ev.previousStatus && ev.newStatus && ev.previousStatus !== ev.newStatus ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-[#334155]">
+                            {ev.previousStatus} → {ev.newStatus}
+                          </span>
+                        ) : null}
                       </div>
                       <span className="tabular-nums text-[11px] text-[#64748B]">
                         {formatDateTimeInBusinessTz(
@@ -343,7 +348,7 @@ export function JobTimelinePanel({
                     </div>
 
                     {info.detail ? (
-                      <p className="mt-2 whitespace-pre-wrap break-words text-xs font-medium text-[#0F172A]">
+                      <p className="overflow-wrap-anywhere mt-2 whitespace-pre-wrap text-xs font-medium text-[#0B1D3A]">
                         {info.detail}
                       </p>
                     ) : null}

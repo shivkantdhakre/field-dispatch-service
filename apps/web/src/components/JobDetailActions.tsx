@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Archive, Pencil, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/Button';
+import { Button } from '@/components/ui/button';
 import { ConfirmActionDialog } from '@/components/ui/ConfirmActionDialog';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import type { JobRecord, UserRole } from '@/lib/types';
@@ -74,13 +74,12 @@ export function JobDetailActions({
     <div className="flex flex-col items-start gap-2 sm:items-end">
       <div className="flex flex-wrap items-center gap-2">
         {!isArchived ? (
-          <Link
-            href={`/jobs/${job.id}/edit`}
-            className="fsd-interactive-btn inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
-          >
-            <Pencil className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
-            <span>Edit Job</span>
-          </Link>
+          <Button asChild variant="outline" size="sm" className="h-9">
+            <Link href={`/jobs/${job.id}/edit`}>
+              <Pencil className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+              <span>Edit Job</span>
+            </Link>
+          </Button>
         ) : null}
 
         {isArchived ? (

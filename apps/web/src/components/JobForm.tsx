@@ -4,9 +4,9 @@ import { FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Info, Save } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/Button';
-import { Input, Textarea } from '@/components/ui/Input';
-import { Select } from '@/components/ui/Select';
+import { Button } from '@/components/ui/button';
+import { Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import {
   buildIsoDateTimeInBusinessTz,
@@ -27,10 +27,14 @@ export function JobForm({
   mode,
   businessTimezone,
   initialJob,
+  defaultDate,
+  defaultTime,
 }: {
   mode: 'create' | 'edit';
   businessTimezone: string;
   initialJob?: JobRecord;
+  defaultDate?: string;
+  defaultTime?: string;
 }) {
   const router = useRouter();
   const initialSchedule = initialJob
@@ -38,7 +42,10 @@ export function JobForm({
         initialJob.scheduledStartAt,
         businessTimezone,
       )
-    : { date: '', time: '09:00' };
+    : {
+        date: defaultDate ?? '',
+        time: defaultTime ?? '09:00',
+      };
 
   const [customerName, setCustomerName] = useState(
     initialJob?.customerName ?? '',
@@ -132,9 +139,9 @@ export function JobForm({
       }
 
       durationNum = Number.parseInt(estimatedDurationMinutes, 10);
-      if (Number.isNaN(durationNum) || durationNum < 15 || durationNum > 1440) {
+      if (Number.isNaN(durationNum) || durationNum < 1 || durationNum > 1440) {
         setErrorMessage(
-          'Estimated duration must be between 15 and 1440 minutes.',
+          'Estimated duration must be between 1 and 1440 minutes.',
         );
         return;
       }
@@ -226,7 +233,7 @@ export function JobForm({
       ) : null}
 
       <div className="space-y-4">
-        <h2 className="text-sm font-bold text-[#0F172A]">
+        <h2 className="text-sm font-bold text-[#0B1D3A]">
           Customer & Job Scope
         </h2>
 
@@ -243,7 +250,7 @@ export function JobForm({
               name="customerName"
               type="text"
               required
-              maxLength={120}
+              maxLength={200}
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder="e.g. Sharma HVAC Clinic…"
@@ -285,7 +292,7 @@ export function JobForm({
             name="siteAddress"
             type="text"
             required
-            maxLength={255}
+            maxLength={500}
             value={siteAddress}
             onChange={(e) => setSiteAddress(e.target.value)}
             placeholder="Street, suite/floor, city…"
@@ -305,7 +312,7 @@ export function JobForm({
             name="workDescription"
             required
             rows={4}
-            maxLength={2000}
+            maxLength={4000}
             value={workDescription}
             onChange={(e) => setWorkDescription(e.target.value)}
             placeholder="Describe issue symptoms, equipment, or required servicing…"
@@ -314,8 +321,8 @@ export function JobForm({
         </div>
       </div>
 
-      <div className="space-y-4 border-t border-[#E2E8F0] pt-5">
-        <h2 className="text-sm font-bold text-[#0F172A]">Schedule Window</h2>
+      <div className="space-y-4 border-t border-[#DCE6F5] pt-5">
+        <h2 className="text-sm font-bold text-[#0B1D3A]">Schedule Window</h2>
 
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
@@ -367,9 +374,9 @@ export function JobForm({
               id="estimated-duration"
               name="estimatedDurationMinutes"
               type="number"
-              min={15}
+              min={1}
               max={1440}
-              step={15}
+              step={1}
               required={!isCompletedEdit}
               disabled={isCompletedEdit}
               value={estimatedDurationMinutes}
@@ -380,9 +387,9 @@ export function JobForm({
         </div>
       </div>
 
-      <div className="flex flex-wrap justify-end gap-2.5 border-t border-[#E2E8F0] pt-5">
+      <div className="flex flex-wrap justify-end gap-2.5 border-t border-[#E8EFFA] pt-5">
         <Button
-          variant="secondary"
+          variant="outline"
           size="md"
           disabled={isSubmitting}
           onClick={() => router.back()}
@@ -391,7 +398,7 @@ export function JobForm({
         </Button>
         <Button
           type="submit"
-          variant="dark"
+          variant="primary"
           size="md"
           disabled={isSubmitting}
         >

@@ -15,19 +15,25 @@ import {
 import { toast } from 'sonner';
 import { AssignmentModal } from '@/components/AssignmentModal';
 import { DailyCsvExportControl } from '@/components/DailyCsvExportControl';
-import { NoJobsIllustration } from '@/components/illustrations/DispatchVisuals';
+import {
+  EmptyFilterIllustration,
+  NoJobsIllustration,
+} from '@/components/illustrations/DispatchVisuals';
 import {
   PriorityBadge,
   StatusBadge,
   shortJobRef,
 } from '@/components/JobBadges';
-import { Button } from '@/components/ui/Button';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
 import { ConfirmActionDialog } from '@/components/ui/ConfirmActionDialog';
-import { Input } from '@/components/ui/Input';
+import { Input } from '@/components/ui/input';
 import { ModalDialog } from '@/components/ui/ModalDialog';
-import { Select } from '@/components/ui/Select';
+import { Select } from '@/components/ui/select';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
+import { getUserInitials } from '@/lib/format';
+import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
 import type {
   ActiveTechnicianSummary,
   BulkAssignResponse,
@@ -85,11 +91,15 @@ export function JobsListClient({
   businessTimezone,
   defaultExportDate,
   initialBulkMode = false,
+  initialStatus = '',
+  initialTechnicianId = '',
 }: {
   role: UserRole;
   businessTimezone: string;
   defaultExportDate?: string;
   initialBulkMode?: boolean;
+  initialStatus?: '' | JobStatus;
+  initialTechnicianId?: string;
 }) {
   const fallbackExportDate = useMemo(() => {
     const parts = new Intl.DateTimeFormat('en-US', {
@@ -107,9 +117,12 @@ export function JobsListClient({
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'' | JobStatus>('');
+  const [statusFilter, setStatusFilter] = useState<'' | JobStatus>(
+    initialStatus,
+  );
   const [priorityFilter, setPriorityFilter] = useState<'' | JobPriority>('');
-  const [technicianIdFilter, setTechnicianIdFilter] = useState('');
+  const [technicianIdFilter, setTechnicianIdFilter] =
+    useState(initialTechnicianId);
   const [scheduledFrom, setScheduledFrom] = useState('');
   const [scheduledTo, setScheduledTo] = useState('');
   const [sortBy, setSortBy] = useState<JobSortField>('scheduledStartAt');
@@ -574,7 +587,7 @@ export function JobsListClient({
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#0B1D3A]">
             {initialBulkMode ? 'Bulk Dispatch' : 'All Jobs'}
           </h1>
           <p className="mt-1 text-sm text-[#475569]">
@@ -589,7 +602,7 @@ export function JobsListClient({
             {!initialBulkMode ? (
               <Link
                 href="/bulk-dispatch"
-                className="fsd-interactive-btn inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#DCE2EA] bg-white px-3.5 text-sm font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
+                className="fsd-interactive-btn inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#DCE6F5] bg-white px-3.5 text-sm font-semibold text-[#0B1D3A] hover:border-[#B6C8E2] hover:bg-[#F5F8FD]"
               >
                 <Layers className="h-4 w-4 text-[#475569]" aria-hidden="true" />
                 <span>Bulk Dispatch</span>
@@ -606,19 +619,10 @@ export function JobsListClient({
         ) : null}
       </div>
 
-      {/* Daily CSV Bar */}
-      {isDispatcher ? (
-        <DailyCsvExportControl
-          defaultDate={defaultExportDate || fallbackExportDate}
-          businessTimezone={businessTimezone}
-          compact
-        />
-      ) : null}
-
-      {/* Filter Toolbar */}
+      {/* Filter Toolbar (now immediately above queue table without CSV pushdown) */}
       <section
         aria-label="Search and filter jobs"
-        className="fsd-surface space-y-4 p-4 sm:p-5"
+        className="fsd-surface space-y-3.5 p-4 sm:p-5"
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="sm:col-span-2">
@@ -813,10 +817,10 @@ export function JobsListClient({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DCE6F5] pt-3">
           <div className="flex flex-wrap items-center gap-2">
             {isDispatcher ? (
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#DCE2EA] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#334155] select-none hover:bg-[#F1F5F9]">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#DCE6F5] bg-[#F5F8FD] px-3 py-1.5 text-xs font-semibold text-[#334155] select-none hover:bg-[#E8EFFA]">
                 <input
                   type="checkbox"
                   checked={includeArchived}
@@ -866,7 +870,7 @@ export function JobsListClient({
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-bold text-[#0F172A]">
+                <h2 className="text-sm font-bold text-[#0B1D3A]">
                   Bulk Technician Assignment
                 </h2>
                 <span
@@ -941,14 +945,14 @@ export function JobsListClient({
           {bulkOutcome ? (
             <div
               data-testid="bulk-assign-results"
-              className="space-y-3 rounded-xl border border-[#DCE2EA] bg-white p-4"
+              className="space-y-3 rounded-xl border border-[#DCE6F5] bg-white p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-bold text-[#0F172A]">
+                  <span className="font-bold text-[#0B1D3A]">
                     Bulk Assignment Results:
                   </span>
-                  <span className="tabular-nums rounded-md bg-[#F1F5F9] px-2 py-0.5 font-semibold text-[#334155]">
+                  <span className="tabular-nums rounded-md bg-[#F5F8FD] px-2 py-0.5 font-semibold text-[#334155]">
                     Total {bulkOutcome.summary.total}
                   </span>
                   <span className="tabular-nums rounded-md bg-[#DCFCE7] px-2 py-0.5 font-semibold text-[#15803D]">
@@ -961,13 +965,13 @@ export function JobsListClient({
                 <button
                   type="button"
                   onClick={() => setBulkOutcome(null)}
-                  className="text-xs font-semibold text-[#64748B] hover:text-[#0F172A]"
+                  className="text-xs font-semibold text-[#64748B] hover:text-[#0B1D3A]"
                 >
                   Dismiss results
                 </button>
               </div>
 
-              <ul className="divide-y divide-[#E2E8F0] text-xs">
+              <ul className="divide-y divide-[#E8EFFA] text-xs">
                 {bulkOutcome.results.map((item) => (
                   <li
                     key={item.jobId}
@@ -997,7 +1001,7 @@ export function JobsListClient({
                         {shortJobRef(item.jobId)}
                       </Link>
                       {outcomeJobNames[item.jobId] ? (
-                        <span className="font-semibold text-[#0F172A]">
+                        <span className="font-semibold text-[#0B1D3A]">
                           {outcomeJobNames[item.jobId]}
                         </span>
                       ) : null}
@@ -1053,8 +1057,8 @@ export function JobsListClient({
         </div>
       ) : jobs.length === 0 ? (
         <div className="fsd-surface flex flex-col items-center p-10 text-center">
-          <NoJobsIllustration />
-          <p className="mt-4 text-base font-bold text-[#0F172A]">
+          {hasActiveFilters ? <EmptyFilterIllustration /> : <NoJobsIllustration />}
+          <p className="mt-4 font-display text-base font-bold text-[#0B1D3A]">
             No jobs found
           </p>
           <p className="mt-1 max-w-md text-sm text-[#475569]">
@@ -1086,7 +1090,7 @@ export function JobsListClient({
       ) : (
         <div className="space-y-3">
           {isDispatcher && visibleEligibleJobs.length > 0 ? (
-            <div className="flex items-center justify-between rounded-xl border border-[#DCE2EA] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#334155] xl:hidden">
+            <div className="flex items-center justify-between rounded-xl border border-[#DCE6F5] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#334155] xl:hidden">
               <label className="inline-flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
@@ -1103,10 +1107,10 @@ export function JobsListClient({
             </div>
           ) : null}
 
-          <div className="xl:overflow-hidden xl:rounded-2xl xl:border xl:border-[#DCE2EA] xl:bg-white">
+          <div className="xl:overflow-hidden xl:rounded-2xl xl:border xl:border-[#DCE6F5] xl:bg-white">
             <div className="xl:overflow-x-auto">
-              <table className="block w-full text-sm xl:table xl:divide-y xl:divide-[#E2E8F0]">
-                <thead className="hidden bg-[#F8FAFC] text-left text-[11px] font-bold uppercase tracking-wider text-[#475569] xl:table-header-group">
+              <table className="block w-full text-sm xl:table xl:divide-y xl:divide-[#E8EFFA]">
+                <thead className="hidden bg-[#F5F8FD] text-left text-xs font-semibold text-[#475569] xl:table-header-group">
                   <tr>
                     {isDispatcher ? (
                       <th className="w-10 px-2.5 py-3">
@@ -1130,7 +1134,7 @@ export function JobsListClient({
                     <th className="px-3 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="block space-y-3 xl:table-row-group xl:space-y-0 xl:divide-y xl:divide-[#E2E8F0]">
+                <tbody className="block space-y-3 xl:table-row-group xl:space-y-0 xl:divide-y xl:divide-[#E8EFFA]">
                   {jobs.map((job) => {
                     const isBusy = busyJobId === job.id;
                     const isArchived = job.archivedAt !== null;
@@ -1142,12 +1146,12 @@ export function JobsListClient({
                       <tr
                         key={job.id}
                         className={cn(
-                          'block rounded-2xl border border-[#DCE2EA] bg-white p-4 transition-colors xl:table-row xl:rounded-none xl:border-0 xl:p-0',
+                          'block rounded-2xl border border-[#DCE6F5] bg-white p-4 transition-colors xl:table-row xl:rounded-none xl:border-0 xl:p-0',
                           isSelected
                             ? 'border-[#1D4ED8] bg-[#EFF6FF]/60'
                             : isArchived
-                              ? 'bg-[#F8FAFC]'
-                              : 'xl:hover:bg-[#F8FAFC]',
+                              ? 'bg-[#F5F8FD]'
+                              : 'xl:hover:bg-[#F5F8FD]',
                         )}
                       >
                         {isDispatcher ? (
@@ -1189,27 +1193,27 @@ export function JobsListClient({
                               {shortJobRef(job.id)}
                             </span>
                             {isArchived ? (
-                              <span className="rounded bg-[#E2E8F0] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#334155]">
+                              <span className="rounded-md border border-[#DCE6F5] bg-[#E8EFFA] px-2 py-0.5 text-[11px] font-semibold text-[#0B1D3A]">
                                 Archived
                               </span>
                             ) : null}
                           </div>
                           <div
                             title={job.customerName}
-                            className="mt-0.5 font-semibold text-[#0F172A] xl:truncate"
+                            className="overflow-wrap-anywhere mt-0.5 font-semibold text-[#0B1D3A] xl:line-clamp-2"
                           >
                             {job.customerName}
                           </div>
                           <div
                             title={job.siteAddress}
-                            className="text-xs text-[#64748B] xl:truncate"
+                            className="overflow-wrap-anywhere text-xs text-[#64748B] xl:line-clamp-2"
                           >
                             {job.siteAddress}
                           </div>
                         </td>
 
                         <td className="mt-2 block whitespace-nowrap xl:mt-0 xl:table-cell xl:px-2.5 xl:py-3 xl:align-top">
-                          <div className="tabular-nums text-xs font-semibold text-[#0F172A]">
+                          <div className="tabular-nums text-xs font-semibold text-[#0B1D3A]">
                             {formatDateTimeInBusinessTz(
                               job.scheduledStartAt,
                               businessTimezone,
@@ -1228,17 +1232,33 @@ export function JobsListClient({
                           <StatusBadge status={job.status} />
                         </td>
 
-                        <td className="mt-2.5 block xl:mt-0 xl:max-w-[150px] xl:table-cell xl:px-2.5 xl:py-3 xl:align-middle">
+                        <td className="mt-2.5 block xl:mt-0 xl:max-w-[165px] xl:table-cell xl:px-2.5 xl:py-3 xl:align-middle">
                           {job.assignedTechnicians.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {job.assignedTechnicians.map((tech) => (
-                                <span
-                                  key={tech.assignmentId || tech.id}
-                                  className="inline-flex items-center rounded-md border border-[#DCE2EA] bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#0F172A]"
-                                >
-                                  {tech.name}
-                                </span>
-                              ))}
+                            <div className="flex flex-wrap gap-1.5">
+                              {job.assignedTechnicians.map((tech) => {
+                                const visual = getTechnicianProfileVisual(
+                                  tech.name,
+                                );
+                                return (
+                                  <span
+                                    key={tech.assignmentId || tech.id}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE6F5] bg-[#F5F8FD] py-0.5 pl-1 pr-2 text-xs font-medium text-[#0B1D3A]"
+                                  >
+                                    <Avatar className="h-5 w-5 border-[#BAE6FD]">
+                                      {visual ? (
+                                        <AvatarImage
+                                          src={visual.avatarUrl}
+                                          alt={tech.name}
+                                        />
+                                      ) : null}
+                                      <AvatarFallback className="text-[11px]">
+                                        {getUserInitials(tech.name)}
+                                      </AvatarFallback>
+                                    </Avatar>
+                                    <span className="truncate">{tech.name}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           ) : (
                             <span className="text-xs text-[#64748B]">
@@ -1247,11 +1267,11 @@ export function JobsListClient({
                           )}
                         </td>
 
-                        <td className="mt-3 block border-t border-[#E2E8F0] pt-3 align-middle xl:mt-0 xl:table-cell xl:border-0 xl:px-3 xl:py-3 xl:text-right">
+                        <td className="mt-3 block border-t border-[#DCE6F5] pt-3 align-middle xl:mt-0 xl:table-cell xl:border-0 xl:px-3 xl:py-3 xl:text-right">
                           <div className="flex flex-wrap items-center gap-1.5 xl:inline-flex xl:justify-end">
                             <Link
                               href={`/jobs/${job.id}`}
-                              className="inline-flex h-7 items-center rounded-md border border-[#DCE2EA] bg-white px-2 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
+                              className="inline-flex h-7 items-center rounded-md border border-[#DCE6F5] bg-white px-2 text-xs font-semibold text-[#0B1D3A] hover:border-[#B6C8E2] hover:bg-[#F5F8FD]"
                             >
                               View
                             </Link>
@@ -1270,7 +1290,7 @@ export function JobsListClient({
                             {canEdit ? (
                               <Link
                                 href={`/jobs/${job.id}/edit`}
-                                className="inline-flex h-7 items-center rounded-md border border-[#DCE2EA] bg-white px-2 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
+                                className="inline-flex h-7 items-center rounded-md border border-[#DCE6F5] bg-white px-2 text-xs font-semibold text-[#0B1D3A] hover:border-[#B6C8E2] hover:bg-[#F5F8FD]"
                               >
                                 Edit
                               </Link>
@@ -1312,10 +1332,10 @@ export function JobsListClient({
           </div>
 
           {/* Pagination Footer */}
-          <div className="fsd-surface flex flex-col gap-2 bg-[#F8FAFC] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
+          <div className="fsd-surface flex flex-col gap-2 bg-[#F5F8FD] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
             <div className="tabular-nums">
               Total matches:{' '}
-              <span className="font-semibold text-[#0F172A]">{total}</span>
+              <span className="font-semibold text-[#0B1D3A]">{total}</span>
               {totalPages > 0 ? (
                 <span className="ml-2">
                   (Page {page} of {totalPages})
@@ -1345,6 +1365,15 @@ export function JobsListClient({
         </div>
       )}
 
+      {/* Daily Dispatch Export Control anchored cleanly beneath queue */}
+      {isDispatcher ? (
+        <DailyCsvExportControl
+          defaultDate={defaultExportDate || fallbackExportDate}
+          businessTimezone={businessTimezone}
+          compact
+        />
+      ) : null}
+
       {/* Bulk Assignment Confirmation Dialog */}
       <ModalDialog
         open={showBulkConfirm}
@@ -1356,16 +1385,16 @@ export function JobsListClient({
         maxWidthClassName="max-w-lg"
       >
         <div className="p-6">
-          <h2 className="text-lg font-bold text-[#0F172A]">
+          <h2 className="text-lg font-bold text-[#0B1D3A]">
             Confirm Bulk Assignment
           </h2>
           <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
             Assign{' '}
-            <span className="font-semibold text-[#0F172A]">
+            <span className="font-semibold text-[#0B1D3A]">
               {selectedCount} job{selectedCount === 1 ? '' : 's'}
             </span>{' '}
             to{' '}
-            <span className="font-semibold text-[#0F172A]">
+            <span className="font-semibold text-[#0B1D3A]">
               {selectedBulkTechName}
             </span>
             ? Each job is checked independently against existing schedules;
@@ -1373,7 +1402,7 @@ export function JobsListClient({
             back successful assignments.
           </p>
 
-          <ul className="mt-4 max-h-56 divide-y divide-[#E2E8F0] overflow-y-auto rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] px-3 text-xs">
+          <ul className="mt-4 max-h-56 divide-y divide-[#E8EFFA] overflow-y-auto rounded-xl border border-[#DCE6F5] bg-[#F5F8FD] px-3 text-xs">
             {selectedJobsList.map((job) => (
               <li
                 key={job.id}
@@ -1383,7 +1412,7 @@ export function JobsListClient({
                   <span className="font-mono font-semibold text-[#475569]">
                     {shortJobRef(job.id)}
                   </span>{' '}
-                  <span className="font-semibold text-[#0F172A]">
+                  <span className="font-semibold text-[#0B1D3A]">
                     {job.customerName}
                   </span>
                 </div>
@@ -1397,7 +1426,7 @@ export function JobsListClient({
             ))}
           </ul>
 
-          <div className="mt-5 flex justify-end gap-2.5 border-t border-[#E2E8F0] pt-4">
+          <div className="mt-5 flex justify-end gap-2.5 border-t border-[#DCE6F5] pt-4">
             <Button
               variant="secondary"
               size="md"

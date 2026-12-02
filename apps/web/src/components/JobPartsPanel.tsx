@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { PackagePlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { NoPartsIllustration } from '@/components/illustrations/DispatchVisuals';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type {
   PaginatedPartUsagesResponse,
@@ -163,7 +163,7 @@ export function JobPartsPanel({
         <div>
           <h2
             id="parts-used-heading"
-            className="text-base font-bold text-[#0F172A]"
+            className="text-base font-bold text-[#0B1D3A]"
           >
             Parts Used ({total})
           </h2>
@@ -204,7 +204,7 @@ export function JobPartsPanel({
 
       <div className="mt-4">
         {isInitialLoading ? (
-          <div className="h-24 animate-pulse rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]" />
+          <div className="h-24 animate-pulse rounded-xl border border-[#DCE6F5] bg-[#F5F8FD]" />
         ) : loadError ? (
           <div
             role="alert"
@@ -221,16 +221,16 @@ export function JobPartsPanel({
             </Button>
           </div>
         ) : displayedParts.length === 0 ? (
-          <div className="flex flex-col items-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center">
+          <div className="flex flex-col items-center rounded-lg bg-[#F5F8FD] p-6 text-center">
             <NoPartsIllustration />
             <p className="mt-2 text-xs font-semibold text-[#475569]">
               No parts recorded on this job yet.
             </p>
           </div>
         ) : (
-          <div className="lg:overflow-hidden lg:rounded-xl lg:border lg:border-[#DCE2EA]">
-            <table className="block w-full text-sm lg:table lg:divide-y lg:divide-[#E2E8F0]">
-              <thead className="hidden bg-[#F8FAFC] text-left text-xs font-semibold uppercase tracking-wider text-[#475569] lg:table-header-group">
+          <div className="lg:overflow-hidden lg:rounded-lg lg:border lg:border-[#DCE6F5]">
+            <table className="block w-full text-sm lg:table lg:divide-y lg:divide-[#E8EFFA]">
+              <thead className="hidden bg-[#F5F8FD] text-left text-xs font-semibold text-[#64748B] lg:table-header-group">
                 <tr>
                   <th className="px-4 py-2.5">Part Name</th>
                   <th className="px-4 py-2.5">Quantity</th>
@@ -240,19 +240,19 @@ export function JobPartsPanel({
                   </th>
                 </tr>
               </thead>
-              <tbody className="block space-y-2 lg:table-row-group lg:space-y-0 lg:divide-y lg:divide-[#E2E8F0] lg:bg-white">
+              <tbody className="block space-y-2 lg:table-row-group lg:space-y-0 lg:divide-y lg:divide-[#E8EFFA] lg:bg-white">
                 {displayedParts.map((part) => (
                   <tr
                     key={part.id}
-                    className="block rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 lg:table-row lg:rounded-none lg:border-0 lg:bg-white lg:p-0"
+                    className="block rounded-lg border border-[#DCE6F5] bg-[#F5F8FD] p-3 lg:table-row lg:rounded-none lg:border-0 lg:bg-white lg:p-0"
                   >
-                    <td className="block font-semibold text-[#0F172A] lg:table-cell lg:px-4 lg:py-2.5">
+                    <td className="overflow-wrap-anywhere block font-semibold text-[#0B1D3A] lg:table-cell lg:px-4 lg:py-2.5">
                       {part.partName}
                     </td>
-                    <td className="tabular-nums mt-1 inline-block rounded border border-[#DCE2EA] bg-white px-2 py-0.5 font-mono text-xs font-semibold text-[#0F172A] lg:mt-0 lg:table-cell lg:rounded-none lg:border-0 lg:bg-transparent lg:px-4 lg:py-2.5">
+                    <td className="tabular-nums mt-1 inline-block rounded border border-[#DCE6F5] bg-white px-2 py-0.5 font-mono text-xs font-semibold text-[#0B1D3A] lg:mt-0 lg:table-cell lg:rounded-none lg:border-0 lg:bg-transparent lg:px-4 lg:py-2.5">
                       {part.quantity}
                     </td>
-                    <td className="mt-1 block text-xs text-[#475569] lg:mt-0 lg:table-cell lg:px-4 lg:py-2.5">
+                    <td className="overflow-wrap-anywhere mt-1 block text-xs text-[#475569] lg:mt-0 lg:table-cell lg:px-4 lg:py-2.5">
                       {part.recordedBy.name}
                     </td>
                     <td className="tabular-nums block text-xs text-[#64748B] lg:table-cell lg:px-4 lg:py-2.5">
@@ -272,9 +272,9 @@ export function JobPartsPanel({
       {canRecordParts ? (
         <form
           onSubmit={handleRecordPart}
-          className="mt-5 space-y-3 border-t border-[#E2E8F0] pt-4"
+          className="mt-5 space-y-3 border-t border-[#DCE6F5] pt-4"
         >
-          <p className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+          <p className="text-xs font-semibold text-[#475569]">
             Record Part Used
           </p>
           <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
@@ -288,7 +288,7 @@ export function JobPartsPanel({
               <Input
                 id="part-name"
                 type="text"
-                maxLength={120}
+                maxLength={200}
                 value={partName}
                 onChange={(e) => setPartName(e.target.value)}
                 placeholder="e.g. Compressor Relay…"
@@ -310,7 +310,7 @@ export function JobPartsPanel({
                 inputMode="decimal"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
-                placeholder="e.g. 2 or 1.50…"
+                placeholder="e.g. 2 or 1.5"
                 disabled={isSubmitting}
                 className="mt-1 font-mono"
               />
@@ -319,7 +319,7 @@ export function JobPartsPanel({
             <div className="sm:col-span-3">
               <Button
                 type="submit"
-                variant="dark"
+                variant="primary"
                 size="md"
                 disabled={isSubmitting}
                 className="w-full"

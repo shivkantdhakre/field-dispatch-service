@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BellOff,
   CalendarClock,
+  CheckCircle2,
   MapPin,
   RefreshCw,
   Users,
@@ -18,7 +19,10 @@ import {
   StatusBadge,
   shortJobRef,
 } from '@/components/JobBadges';
-import { Button } from '@/components/ui/Button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import { formatScheduledWindow } from '@/lib/datetime';
 import type { LateAlertItem, PaginatedLateAlertsResponse } from '@/lib/types';
@@ -156,8 +160,8 @@ export function LateAlertsClient({
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl font-extrabold tracking-tight text-[#0B1D3A]">
             Running-Late Alerts
           </h1>
           <p className="mt-1 text-sm text-[#475569]">
@@ -168,8 +172,8 @@ export function LateAlertsClient({
 
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            variant="secondary"
-            size="sm"
+            variant="outline"
+            size="md"
             disabled={isLoading}
             onClick={() => void loadAlerts(page)}
           >
@@ -179,63 +183,63 @@ export function LateAlertsClient({
             />
             <span>Refresh</span>
           </Button>
-          <Link
-            href="/dashboard"
-            className="fsd-interactive-btn inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0E1726] px-3 text-xs font-semibold text-white hover:bg-[#18263D]"
-          >
-            <span>Dashboard</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
+          <Button asChild variant="primary" size="md">
+            <Link href="/dashboard">
+              <span>Dashboard</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </Button>
         </div>
       </div>
 
       {actionNotice ? (
-        <div className="fsd-surface border-[#BBF7D0] bg-[#F0FDF4] px-4 py-3 text-sm font-medium text-[#15803D]">
-          {actionNotice}
-        </div>
+        <Alert variant="success" className="pl-10">
+          <CheckCircle2 className="h-4 w-4 text-[#15803D]" aria-hidden="true" />
+          <AlertDescription className="overflow-wrap-anywhere mt-0 font-medium text-[#15803D]">
+            {actionNotice}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {actionError ? (
-        <div
-          role="alert"
-          className="fsd-surface flex items-start gap-2.5 border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
-        >
-          <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{actionError}</span>
-        </div>
+        <Alert variant="destructive" className="pl-10">
+          <AlertTriangle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+          <AlertDescription className="overflow-wrap-anywhere mt-0 font-medium text-[#991B1B]">
+            {actionError}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {isLoading && !alertsData ? (
-        <div className="space-y-3 animate-pulse">
+        <div className="space-y-3" aria-busy="true">
           {[1, 2].map((n) => (
-            <div
+            <Skeleton
               key={n}
-              className="h-28 rounded-xl border border-[#DCE2EA] bg-white p-5"
+              className="h-28 w-full rounded-2xl border border-[#DCE6F5] bg-white"
             />
           ))}
         </div>
       ) : errorMessage ? (
-        <div
-          role="alert"
-          className="fsd-surface border-[#FECACA] bg-[#FEF2F2] p-6 text-sm text-[#B91C1C]"
-        >
-          <p className="font-semibold">{errorMessage}</p>
-          <Button
-            variant="dangerOutline"
-            size="sm"
-            onClick={() => void loadAlerts(page)}
-            className="mt-3 bg-white"
-          >
-            Retry
-          </Button>
-        </div>
+        <Alert variant="destructive" className="p-5 pl-11">
+          <AlertTriangle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+          <AlertDescription className="mt-0 flex flex-col gap-3">
+            <span className="font-semibold">{errorMessage}</span>
+            <div>
+              <Button
+                variant="dangerOutline"
+                size="sm"
+                onClick={() => void loadAlerts(page)}
+                className="bg-white"
+              >
+                Retry
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
       ) : alerts.length === 0 ? (
         <div className="fsd-surface flex flex-col items-center p-10 text-center">
           <NoAlertsIllustration />
-          <p className="mt-4 text-base font-bold text-[#0F172A]">
+          <p className="mt-4 font-display text-lg font-extrabold text-[#0B1D3A]">
             No active running-late alerts
           </p>
           <p className="mt-1 max-w-md text-sm text-[#475569]">
@@ -244,7 +248,7 @@ export function LateAlertsClient({
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           {alerts.map((alert) => {
             const isDismissing = dismissingJobId === alert.jobId;
             return (
@@ -253,27 +257,27 @@ export function LateAlertsClient({
                 data-testid={`late-alert-card-${alert.jobId}`}
                 className="fsd-surface flex flex-col gap-4 border-[#FECACA] bg-white p-5 sm:flex-row sm:items-start sm:justify-between"
               >
-                <div className="min-w-0 flex-1 space-y-2">
+                <div className="min-w-0 flex-1 space-y-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-semibold text-[#475569]">
                       {shortJobRef(alert.jobId)}
                     </span>
                     <PriorityBadge priority={alert.priority} />
                     <StatusBadge status={alert.status} />
-                    <span className="tabular-nums inline-flex items-center gap-1 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2 py-0.5 text-xs font-semibold text-[#B91C1C]">
+                    <Badge variant="danger" className="tabular-nums">
                       <AlertTriangle
                         className="h-3 w-3 shrink-0"
                         aria-hidden="true"
                       />
-                      {formatOverdueDuration(alert.overdueMinutes)}
-                    </span>
-                    <span className="font-mono rounded-md border border-[#DCE2EA] bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#475569]">
+                      <span>{formatOverdueDuration(alert.overdueMinutes)}</span>
+                    </Badge>
+                    <Badge variant="default" className="font-mono">
                       Schedule v{alert.scheduleVersion}
-                    </span>
+                    </Badge>
                   </div>
 
                   <div>
-                    <h2 className="text-base font-bold text-[#0F172A]">
+                    <h2 className="overflow-wrap-anywhere font-display text-lg font-extrabold text-[#0B1D3A]">
                       {alert.customerName}
                     </h2>
                     <p className="mt-0.5 flex items-start gap-1.5 text-sm text-[#475569]">
@@ -281,7 +285,9 @@ export function LateAlertsClient({
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]"
                         aria-hidden="true"
                       />
-                      <span>{alert.siteAddress}</span>
+                      <span className="overflow-wrap-anywhere">
+                        {alert.siteAddress}
+                      </span>
                     </p>
                   </div>
 
@@ -293,7 +299,7 @@ export function LateAlertsClient({
                       />
                       <span>
                         Window:{' '}
-                        <strong className="font-semibold text-[#0F172A]">
+                        <strong className="font-semibold text-[#0B1D3A]">
                           {formatScheduledWindow(
                             alert.scheduledStartAt,
                             alert.estimatedDurationMinutes,
@@ -309,7 +315,7 @@ export function LateAlertsClient({
                       />
                       <span>
                         Technicians:{' '}
-                        <strong className="font-semibold text-[#0F172A]">
+                        <strong className="overflow-wrap-anywhere font-semibold text-[#0B1D3A]">
                           {alert.assignedTechnicians.length > 0
                             ? alert.assignedTechnicians
                                 .map((t) => t.name)
@@ -322,12 +328,9 @@ export function LateAlertsClient({
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <Link
-                    href={`/jobs/${alert.jobId}`}
-                    className="fsd-interactive-btn inline-flex h-9 items-center rounded-lg border border-[#DCE2EA] bg-white px-3 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
-                  >
-                    View Job
-                  </Link>
+                  <Button asChild variant="outline" size="sm">
+                    <Link href={`/jobs/${alert.jobId}`}>View Job</Link>
+                  </Button>
                   <Button
                     variant="dangerOutline"
                     size="sm"
@@ -343,10 +346,10 @@ export function LateAlertsClient({
             );
           })}
 
-          <div className="fsd-surface flex flex-col gap-2 bg-[#F8FAFC] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
+          <div className="fsd-surface flex flex-col gap-2 bg-[#F5F8FD] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
             <div className="tabular-nums">
               Active alerts:{' '}
-              <span className="font-semibold text-[#0F172A]">{total}</span>
+              <span className="font-semibold text-[#0B1D3A]">{total}</span>
               {totalPages > 0 ? (
                 <span className="ml-2">
                   (Page {page} of {totalPages})

@@ -2,18 +2,24 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCw } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { NoJobsIllustration } from '@/components/illustrations/DispatchVisuals';
 import {
   PriorityBadge,
   StatusBadge,
   shortJobRef,
 } from '@/components/JobBadges';
-import { Button } from '@/components/ui/Button';
-import { formatDateTimeInBusinessTz } from '@/lib/datetime';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { formatScheduledWindow } from '@/lib/datetime';
+import { getUserInitials } from '@/lib/format';
+import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
 import type { PaginatedJobsResponse } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
-const DEFAULT_PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 15;
 
 export function MyJobsClient({
   currentUserId,
@@ -27,7 +33,7 @@ export function MyJobsClient({
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const loadMyJobs = useCallback(async (targetPage: number) => {
+  const fetchMyJobs = useCallback(async (targetPage: number) => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
@@ -40,15 +46,17 @@ export function MyJobsClient({
       );
       const payload = (await response.json().catch(() => null)) as
         | PaginatedJobsResponse
-        | { message?: string }
+        | { message?: string | string[] }
         | null;
 
       if (!response.ok) {
         const msg =
-          payload && 'message' in payload && typeof payload.message === 'string'
-            ? payload.message
-            : 'Unable to load assigned jobs.';
-        setErrorMessage(msg);
+          payload && 'message' in payload
+            ? Array.isArray(payload.message)
+              ? payload.message.join(', ')
+              : payload.message
+            : null;
+        setErrorMessage(msg || 'Unable to load your assigned jobs.');
         return;
       }
 
@@ -61,8 +69,8 @@ export function MyJobsClient({
   }, []);
 
   useEffect(() => {
-    void loadMyJobs(page);
-  }, [loadMyJobs, page]);
+    void fetchMyJobs(page);
+  }, [fetchMyJobs, page]);
 
   const jobs = data?.data ?? [];
   const total = data?.meta.total ?? 0;
@@ -70,9 +78,9 @@ export function MyJobsClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl font-extrabold tracking-tight text-[#0B1D3A]">
             My Jobs
           </h1>
           <p className="mt-1 text-sm text-[#475569]">
@@ -82,44 +90,47 @@ export function MyJobsClient({
         </div>
 
         <Button
-          variant="secondary"
-          size="sm"
+          variant="outline"
+          size="md"
+          onClick={() => void fetchMyJobs(page)}
           disabled={isLoading}
-          onClick={() => void loadMyJobs(page)}
+          className="shrink-0"
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+            className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')}
             aria-hidden="true"
           />
           <span>Refresh</span>
         </Button>
       </div>
 
-      {isLoading && !data ? (
-        <div className="fsd-surface space-y-3 p-6 animate-pulse">
-          {[1, 2, 3].map((n) => (
-            <div key={n} className="h-16 rounded-lg bg-[#F1F5F9]" />
+      {isLoading ? (
+        <div className="fsd-surface space-y-3 p-6" aria-busy="true">
+          {[1, 2, 3].map((item) => (
+            <Skeleton key={item} className="h-14 w-full rounded-lg" />
           ))}
         </div>
       ) : errorMessage ? (
-        <div
-          role="alert"
-          className="fsd-surface border-[#FECACA] bg-[#FEF2F2] p-6 text-sm text-[#B91C1C]"
-        >
-          <p className="font-semibold">{errorMessage}</p>
-          <Button
-            variant="dangerOutline"
-            size="sm"
-            onClick={() => void loadMyJobs(page)}
-            className="mt-3 bg-white"
-          >
-            Retry
-          </Button>
-        </div>
+        <Alert variant="destructive" className="p-5 pl-11">
+          <AlertTriangle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+          <AlertDescription className="mt-0 flex flex-col gap-3">
+            <span className="font-semibold">{errorMessage}</span>
+            <div>
+              <Button
+                variant="dangerOutline"
+                size="sm"
+                onClick={() => void fetchMyJobs(page)}
+                className="bg-white"
+              >
+                Retry
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
       ) : jobs.length === 0 ? (
-        <div className="fsd-surface flex flex-col items-center p-10 text-center">
+        <div className="fsd-surface flex flex-col items-center px-6 py-12 text-center">
           <NoJobsIllustration />
-          <p className="mt-4 text-base font-bold text-[#0F172A]">
+          <p className="mt-4 font-display text-lg font-extrabold text-[#0B1D3A]">
             No assigned jobs
           </p>
           <p className="mt-1 text-sm text-[#475569]">
@@ -127,104 +138,118 @@ export function MyJobsClient({
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
-          <div className="xl:overflow-hidden xl:rounded-2xl xl:border xl:border-[#DCE2EA] xl:bg-white">
-            <div className="xl:overflow-x-auto">
-              <table className="block w-full text-sm xl:table xl:divide-y xl:divide-[#E2E8F0]">
-                <thead className="hidden bg-[#F8FAFC] text-left text-[11px] font-bold uppercase tracking-wider text-[#475569] xl:table-header-group">
-                  <tr>
-                    <th className="px-4 py-3">Customer & Ref</th>
-                    <th className="px-4 py-3">Scheduled ({businessTimezone})</th>
-                    <th className="px-4 py-3">Priority</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Assigned Crew</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="block space-y-3 xl:table-row-group xl:space-y-0 xl:divide-y xl:divide-[#E2E8F0]">
-                  {jobs.map((job) => (
-                    <tr
-                      key={job.id}
-                      className="block rounded-2xl border border-[#DCE2EA] bg-white p-4 transition-colors xl:table-row xl:rounded-none xl:border-0 xl:p-0 xl:hover:bg-[#F8FAFC]"
-                    >
-                      <td className="block xl:max-w-[260px] xl:table-cell xl:px-4 xl:py-3 xl:align-top">
-                        <span
-                          title={job.id}
-                          className="font-mono text-[11px] font-semibold text-[#64748B]"
-                        >
-                          {shortJobRef(job.id)}
-                        </span>
-                        <div className="mt-0.5 font-semibold text-[#0F172A]">
-                          {job.customerName}
-                        </div>
-                        <div
-                          title={job.siteAddress}
-                          className="text-xs text-[#64748B] xl:truncate"
-                        >
-                          {job.siteAddress}
-                        </div>
-                      </td>
+        <div className="space-y-4">
+          <div className="xl:overflow-hidden xl:rounded-2xl xl:border xl:border-[#DCE6F5] xl:bg-white">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead className="hidden border-b border-[#DCE6F5] bg-[#F5F8FD] text-xs font-semibold text-[#475569] xl:table-header-group">
+                <tr>
+                  <th className="px-4 py-3">Customer &amp; Ref</th>
+                  <th className="px-4 py-3">
+                    Scheduled ({businessTimezone})
+                  </th>
+                  <th className="px-4 py-3">Priority</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Assigned Crew</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
 
-                      <td className="mt-2 block whitespace-nowrap xl:mt-0 xl:table-cell xl:px-4 xl:py-3 xl:align-top">
-                        <div className="tabular-nums text-xs font-semibold text-[#0F172A]">
-                          {formatDateTimeInBusinessTz(
-                            job.scheduledStartAt,
-                            businessTimezone,
-                          )}
-                        </div>
-                        <div className="tabular-nums mt-0.5 font-mono text-[11px] text-[#64748B]">
-                          {job.estimatedDurationMinutes} min
-                        </div>
-                      </td>
+              <tbody className="block space-y-3 xl:table-row-group xl:divide-y xl:divide-[#E8EFFA] xl:space-y-0">
+                {jobs.map((job) => (
+                  <tr
+                    key={job.id}
+                    className="block rounded-2xl border border-[#DCE6F5] bg-white p-4 transition-colors xl:table-row xl:rounded-none xl:border-0 xl:p-0 xl:hover:bg-[#F5F8FD]/80"
+                  >
+                    <td className="block xl:table-cell xl:max-w-[290px] xl:px-4 xl:py-3.5 xl:align-top">
+                      <div className="font-mono text-xs font-semibold text-[#64748B]">
+                        {shortJobRef(job.id)}
+                      </div>
+                      <div
+                        className="overflow-wrap-anywhere mt-0.5 font-semibold text-[#0B1D3A]"
+                        title={job.customerName}
+                      >
+                        {job.customerName}
+                      </div>
+                      <div
+                        className="overflow-wrap-anywhere text-xs text-[#64748B]"
+                        title={job.siteAddress}
+                      >
+                        {job.siteAddress}
+                      </div>
+                    </td>
 
-                      <td className="mt-2 inline-block whitespace-nowrap pr-2 align-middle xl:mt-0 xl:table-cell xl:px-4 xl:py-3">
-                        <PriorityBadge priority={job.priority} />
-                      </td>
+                    <td className="mt-2.5 block xl:mt-0 xl:table-cell xl:px-4 xl:py-3.5 xl:align-top">
+                      <div className="tabular-nums font-medium text-[#0B1D3A]">
+                        {formatScheduledWindow(
+                          job.scheduledStartAt,
+                          job.estimatedDurationMinutes,
+                          businessTimezone,
+                        )}
+                      </div>
+                      <div className="tabular-nums font-mono text-xs text-[#64748B]">
+                        {job.estimatedDurationMinutes} min
+                      </div>
+                    </td>
 
-                      <td className="mt-2 inline-block whitespace-nowrap align-middle xl:mt-0 xl:table-cell xl:px-4 xl:py-3">
-                        <StatusBadge status={job.status} />
-                      </td>
+                    <td className="mt-2.5 inline-block pr-2 xl:mt-0 xl:table-cell xl:px-4 xl:py-3.5 xl:align-top">
+                      <PriorityBadge priority={job.priority} />
+                    </td>
 
-                      <td className="mt-2.5 block align-middle xl:mt-0 xl:table-cell xl:px-4 xl:py-3">
-                        <div className="flex flex-wrap gap-1.5">
-                          {job.assignedTechnicians.map((tech) => {
-                            const isSelf = tech.id === currentUserId;
-                            return (
-                              <span
-                                key={tech.assignmentId || tech.id}
-                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${
-                                  isSelf
-                                    ? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]'
-                                    : 'border-[#DCE2EA] bg-[#F8FAFC] text-[#0F172A]'
-                                }`}
-                              >
+                    <td className="mt-2.5 inline-block xl:mt-0 xl:table-cell xl:px-4 xl:py-3.5 xl:align-top">
+                      <StatusBadge status={job.status} />
+                    </td>
+
+                    <td className="mt-2.5 block xl:mt-0 xl:table-cell xl:px-4 xl:py-3.5 xl:align-top">
+                      <div className="flex flex-wrap gap-1.5">
+                        {job.assignedTechnicians.map((tech) => {
+                          const isSelf = tech.id === currentUserId;
+                          const visual = getTechnicianProfileVisual(tech.name);
+                          return (
+                            <span
+                              key={tech.id}
+                              className={cn(
+                                'inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-1 pr-2.5 text-xs font-medium',
+                                isSelf
+                                  ? 'border-[#BAE6FD] bg-[#E0F2FE] text-[#123D8B]'
+                                  : 'border-[#DCE6F5] bg-[#F5F8FD] text-[#0B1D3A]',
+                              )}
+                            >
+                              <Avatar className="h-5 w-5 border-[#BAE6FD]">
+                                {visual ? (
+                                  <AvatarImage
+                                    src={visual.avatarUrl}
+                                    alt={tech.name}
+                                  />
+                                ) : null}
+                                <AvatarFallback className="text-[11px]">
+                                  {getUserInitials(tech.name)}
+                                </AvatarFallback>
+                              </Avatar>
+                              <span>
                                 {tech.name}
                                 {isSelf ? ' (You)' : ''}
                               </span>
-                            );
-                          })}
-                        </div>
-                      </td>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </td>
 
-                      <td className="mt-3 block border-t border-[#E2E8F0] pt-3 align-middle xl:mt-0 xl:table-cell xl:border-0 xl:px-4 xl:py-3 xl:text-right">
-                        <Link
-                          href={`/jobs/${job.id}`}
-                          className="inline-flex h-8 items-center justify-center rounded-lg border border-[#DCE2EA] bg-white px-3 text-xs font-semibold text-[#0F172A] hover:border-[#B8C4D4] hover:bg-[#F8FAFC]"
-                        >
-                          View
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                    <td className="mt-3 block border-t border-[#E8EFFA] pt-3 xl:mt-0 xl:table-cell xl:border-0 xl:px-4 xl:py-3.5 xl:pt-3.5 xl:text-right xl:align-top">
+                      <Button asChild variant="outline" size="xs">
+                        <Link href={`/jobs/${job.id}`}>View</Link>
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
 
-          <div className="fsd-surface flex flex-col gap-2 bg-[#F8FAFC] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
+          <div className="fsd-surface flex flex-col gap-2 bg-[#F5F8FD] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
             <div className="tabular-nums">
               Total assigned:{' '}
-              <span className="font-semibold text-[#0F172A]">{total}</span>
+              <span className="font-semibold text-[#0B1D3A]">{total}</span>
               {totalPages > 0 ? (
                 <span className="ml-2">
                   (Page {page} of {totalPages})
@@ -236,7 +261,7 @@ export function MyJobsClient({
                 variant="secondary"
                 size="sm"
                 disabled={page <= 1 || isLoading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
               >
                 Previous
               </Button>
@@ -244,7 +269,7 @@ export function MyJobsClient({
                 variant="secondary"
                 size="sm"
                 disabled={totalPages === 0 || page >= totalPages || isLoading}
-                onClick={() => setPage((p) => p + 1)}
+                onClick={() => setPage((prev) => prev + 1)}
               >
                 Next
               </Button>

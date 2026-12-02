@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/Button';
-import { Textarea } from '@/components/ui/Input';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
+import { getUserInitials } from '@/lib/format';
+import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
 import type {
   JobEventRecord,
   PaginatedJobEventsResponse,
@@ -143,7 +146,7 @@ export function JobNotesPanel({
         <div>
           <h2
             id="job-notes-heading"
-            className="text-base font-bold text-[#0F172A]"
+            className="text-base font-bold text-[#0B1D3A]"
           >
             Job Notes ({total})
           </h2>
@@ -184,7 +187,7 @@ export function JobNotesPanel({
 
       <div className="mt-4">
         {isInitialLoading ? (
-          <div className="h-24 animate-pulse rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]" />
+          <div className="h-24 animate-pulse rounded-xl border border-[#DCE6F5] bg-[#F5F8FD]" />
         ) : loadError ? (
           <div
             role="alert"
@@ -201,25 +204,36 @@ export function JobNotesPanel({
             </Button>
           </div>
         ) : displayedNotes.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-6 text-center text-xs font-medium text-[#64748B]">
+          <p className="rounded-lg bg-[#F5F8FD] px-4 py-6 text-center text-xs font-medium text-[#64748B]">
             No notes recorded on this job yet.
           </p>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-[#E8EFFA]">
             {displayedNotes.map((note) => {
               const text =
                 typeof note.metadata?.note === 'string'
                   ? note.metadata.note
                   : '';
+              const visual = getTechnicianProfileVisual(note.actor.name);
               return (
-                <article
-                  key={note.id}
-                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4"
-                >
+                <article key={note.id} className="py-3.5 first:pt-1 last:pb-1">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-[#0F172A]">
-                      {note.actor.name}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Avatar className="h-6 w-6">
+                        {visual ? (
+                          <AvatarImage
+                            src={visual.avatarUrl}
+                            alt={note.actor.name}
+                          />
+                        ) : null}
+                        <AvatarFallback className="text-[11px]">
+                          {getUserInitials(note.actor.name)}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="overflow-wrap-anywhere font-semibold text-[#0B1D3A]">
+                        {note.actor.name}
+                      </span>
+                    </div>
                     <span className="tabular-nums font-mono text-[11px] text-[#64748B]">
                       #{note.eventSequence} ·{' '}
                       {formatDateTimeInBusinessTz(
@@ -228,7 +242,7 @@ export function JobNotesPanel({
                       )}
                     </span>
                   </div>
-                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-[#1E293B]">
+                  <p className="overflow-wrap-anywhere mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[#0B1D3A]/90">
                     {text}
                   </p>
                 </article>
@@ -241,12 +255,12 @@ export function JobNotesPanel({
       {canAddNotes ? (
         <form
           onSubmit={handleAddNote}
-          className="mt-5 space-y-3 border-t border-[#E2E8F0] pt-4"
+          className="mt-5 space-y-3 border-t border-[#DCE6F5] pt-4"
         >
           <div className="flex items-center justify-between gap-2">
             <label
               htmlFor="job-note-input"
-              className="text-xs font-bold uppercase tracking-wider text-[#475569]"
+              className="text-xs font-semibold text-[#475569]"
             >
               Add Note
             </label>
@@ -271,7 +285,7 @@ export function JobNotesPanel({
           <div className="flex justify-end">
             <Button
               type="submit"
-              variant="dark"
+              variant="primary"
               size="sm"
               disabled={isSubmitting}
             >

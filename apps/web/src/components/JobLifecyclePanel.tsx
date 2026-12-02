@@ -16,8 +16,9 @@ import {
   extractConflictDetails,
 } from '@/components/ConflictAlert';
 import { StatusBadge } from '@/components/JobBadges';
-import { Button } from '@/components/ui/Button';
-import { Textarea } from '@/components/ui/Input';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type {
@@ -160,7 +161,7 @@ export function JobLifecyclePanel({
         <div>
           <h2
             id="job-lifecycle-heading"
-            className="text-base font-bold text-[#0F172A]"
+            className="text-base font-bold text-[#0B1D3A]"
           >
             Job Lifecycle
           </h2>
@@ -171,46 +172,57 @@ export function JobLifecyclePanel({
         <StatusBadge status={job.status} />
       </div>
 
-      {/* 5-stage progress stepper */}
-      <ol
-        aria-label="Lifecycle stages"
-        className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5"
-      >
-        {LIFECYCLE_STEPS.map((step, index) => {
-          const isCurrent = step.status === job.status;
-          const isReached =
-            isCompleted || (currentIndex >= 0 && index < currentIndex);
-          const Icon = step.Icon;
+      {/* 5-stage progress rail + connected stepper */}
+      <div className="mt-4 space-y-2.5">
+        <Progress
+          value={
+            isCompleted
+              ? 100
+              : Math.max(8, ((Math.max(0, currentIndex) + 1) / LIFECYCLE_STEPS.length) * 100)
+          }
+          aria-label="Job lifecycle completion progress"
+          indicatorClassName={isCompleted ? 'bg-[#15803D]' : 'bg-[#1D4ED8]'}
+        />
+        <ol
+          aria-label="Lifecycle stages"
+          className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-5"
+        >
+          {LIFECYCLE_STEPS.map((step, index) => {
+            const isCurrent = step.status === job.status;
+            const isReached =
+              isCompleted || (currentIndex >= 0 && index < currentIndex);
+            const Icon = step.Icon;
 
-          return (
-            <li
-              key={step.status}
-              className={cn(
-                'flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors',
-                isCurrent
-                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1E40AF] ring-1 ring-[#BFDBFE]'
-                  : isReached
-                    ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
-                    : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]',
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{step.label}</span>
-              </span>
-              <span className="shrink-0 font-mono text-[11px]" aria-hidden="true">
-                {isReached ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : isCurrent ? (
-                  '●'
-                ) : (
-                  index + 1
+            return (
+              <li
+                key={step.status}
+                className={cn(
+                  'flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors',
+                  isCurrent
+                    ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1E40AF]'
+                    : isReached
+                      ? 'border-transparent bg-[#F0FDF4] text-[#15803D]'
+                      : 'border-transparent bg-[#F5F8FD] text-[#64748B]',
                 )}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{step.label}</span>
+                </span>
+                <span className="shrink-0 font-mono text-[11px]" aria-hidden="true">
+                  {isReached ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : isCurrent ? (
+                    <span className="inline-block h-2 w-2 rounded-full bg-[#1D4ED8]" />
+                  ) : (
+                    index + 1
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
 
       {errorData ? (
         <div className="mt-4">
@@ -247,7 +259,7 @@ export function JobLifecyclePanel({
       ) : null}
 
       {canTechnicianAct ? (
-        <div className="mt-4 border-t border-[#E2E8F0] pt-4">
+        <div className="mt-4 border-t border-[#DCE6F5] pt-4">
           {job.status === 'ASSIGNED' ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-[#475569]">
@@ -271,7 +283,7 @@ export function JobLifecyclePanel({
                 Arrived at customer location and starting inspection?
               </p>
               <Button
-                variant="dark"
+                variant="primary"
                 size="md"
                 disabled={isUpdating}
                 onClick={() => void performTransition('ON_SITE')}
@@ -288,7 +300,7 @@ export function JobLifecyclePanel({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-start gap-2 text-xs text-[#475569]">
                     <Info
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F766E]"
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1D4ED8]"
                       aria-hidden="true"
                     />
                     <span>
@@ -313,7 +325,7 @@ export function JobLifecyclePanel({
               ) : (
                 <form
                   onSubmit={handleCompleteSubmit}
-                  className="space-y-3 rounded-xl border border-[#DCE2EA] bg-[#F8FAFC] p-4"
+                  className="space-y-3 rounded-xl border border-[#DCE6F5] bg-[#F5F8FD] p-4"
                 >
                   <div>
                     <label
@@ -325,7 +337,7 @@ export function JobLifecyclePanel({
                     <Textarea
                       id="completion-note"
                       rows={3}
-                      maxLength={2000}
+                      maxLength={4000}
                       value={completionNote}
                       onChange={(e) => setCompletionNote(e.target.value)}
                       placeholder="Summarize repairs, tests verified, and handover notes…"

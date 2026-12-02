@@ -49,7 +49,7 @@ export default async function JobDetailPage({
         <div className="flex justify-center">
           <UnavailableStateIllustration />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-[#0F172A]">
+        <h1 className="mt-4 font-display text-2xl font-extrabold text-[#0B1D3A]">
           Job Unavailable
         </h1>
         <p className="mt-2 text-sm text-[#475569]">
@@ -57,7 +57,7 @@ export default async function JobDetailPage({
         </p>
         <Link
           href={user.role === 'DISPATCHER' ? '/jobs' : '/my-jobs'}
-          className="fsd-interactive-btn mt-6 inline-flex h-10 items-center gap-2 rounded-lg bg-[#0E1726] px-4 text-sm font-semibold text-white hover:bg-[#18263D]"
+          className="fsd-interactive-btn mt-6 inline-flex h-10 items-center gap-2 rounded-xl bg-[#1D4ED8] px-4 text-sm font-semibold text-white hover:bg-[#1E40AF]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { motion } from 'motion/react';
 import { shortJobRef } from '@/components/JobBadges';
-import { Button } from '@/components/ui/Button';
+import { Button } from '@/components/ui/button';
 import { formatScheduledWindow } from '@/lib/datetime';
 import type { ApiErrorBody, ScheduleConflictDetail } from '@/lib/types';
 
@@ -59,7 +59,7 @@ export function ConflictAlert({
         />
         <div className="min-w-0 flex-1">
           <p className="font-bold text-[#991B1B]">{title}</p>
-          <p className="mt-1 text-sm leading-relaxed text-[#7F1D1D]">
+          <p className="overflow-wrap-anywhere mt-1 text-sm leading-relaxed text-[#7F1D1D]">
             {errorData.message}
           </p>
 
@@ -84,7 +84,7 @@ export function ConflictAlert({
               {errorData.conflicts.map((conflict) => (
                 <li
                   key={`${conflict.technicianId}-${conflict.conflictingJobId}`}
-                  className="rounded-lg border border-[#FECACA] bg-white px-3 py-2 text-xs text-[#0F172A]"
+                  className="rounded-xl border border-[#FECACA] bg-white px-3 py-2 text-xs text-[#0B1D3A]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold">
@@ -98,14 +98,13 @@ export function ConflictAlert({
                       {conflict.conflictingCustomerName}
                     </Link>
                   </div>
-                  <p className="tabular-nums mt-1 text-[#475569]">
-                    Scheduled:{' '}
+                  <p className="tabular-nums mt-0.5 text-[#475569]">
+                    Conflicting slot:{' '}
                     {formatScheduledWindow(
                       conflict.conflictingScheduledStartAt,
                       conflict.conflictingDurationMinutes,
                       businessTimezone,
-                    )}{' '}
-                    ({conflict.conflictingDurationMinutes} min)
+                    )}
                   </p>
                 </li>
               ))}
