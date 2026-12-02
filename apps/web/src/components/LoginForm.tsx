@@ -1,11 +1,12 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Eye, EyeOff, Lock, Mail } from 'lucide-react';
-import { toast } from 'sonner';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
 interface LoginErrorPayload {
   message?: string | string[];
@@ -21,129 +22,117 @@ export function LoginForm() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    toast.dismiss();
     setErrorMessage(null);
-    setIsSubmitting(true);
 
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setErrorMessage('Enter both your email address and password.');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: trimmedEmail,
+          password,
+        }),
       });
 
-      const payload = (await response.json().catch(() => null)) as
-        | LoginErrorPayload
-        | null;
-
       if (!response.ok) {
-        const message = Array.isArray(payload?.message)
-          ? payload.message.join(', ')
-          : payload?.message;
-
-        if (response.status === 429) {
-          const retryAfter = response.headers.get('Retry-After');
-          setErrorMessage(
-            retryAfter
-              ? `${message ?? 'Too many sign-in attempts.'} Retry after ${retryAfter}s.`
-              : message ?? 'Too many sign-in attempts. Please wait and try again.',
-          );
-          return;
-        }
-
-        setErrorMessage(message ?? 'Sign-in failed. Check your credentials.');
+        const body = (await response.json().catch(() => null)) as
+          | LoginErrorPayload
+          | null;
+        const rawMsg = body?.message;
+        const msg = Array.isArray(rawMsg) ? rawMsg.join(', ') : rawMsg;
+        setErrorMessage(
+          msg && msg.trim().length > 0
+            ? msg
+            : 'Invalid email or password. Please verify your credentials.',
+        );
         return;
       }
 
       router.push('/dashboard');
       router.refresh();
     } catch {
-      setErrorMessage('Unable to reach the sign-in service. Please try again.');
+      setErrorMessage(
+        'Unable to reach the authentication service. Please try again.',
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} className="space-y-4" noValidate>
       {errorMessage ? (
-        <div
-          role="alert"
-          aria-live="polite"
-          className="flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-3 text-sm text-[#B91C1C]"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{errorMessage}</span>
-        </div>
+        <Alert variant="destructive" className="py-3 pl-10">
+          <AlertCircle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+          <AlertDescription className="mt-0 font-medium text-[#991B1B]">
+            {errorMessage}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
-      <div>
-        <label
-          htmlFor="email"
-          className="block text-xs font-semibold text-[#334155]"
-        >
-          Email address
-        </label>
-        <div className="relative mt-1.5">
+      <div className="space-y-1.5">
+        <Label htmlFor="login-email">Email address</Label>
+        <div className="relative">
           <Mail
             className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
             aria-hidden="true"
           />
           <Input
-            id="email"
+            id="login-email"
             name="email"
             type="email"
-            required
             autoComplete="email"
             spellCheck={false}
+            placeholder="name@company.com…"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@company.com…"
-            className="pl-9"
+            disabled={isSubmitting}
+            required
+            className="h-10 pl-9.5"
           />
         </div>
       </div>
 
-      <div>
-        <label
-          htmlFor="password"
-          className="block text-xs font-semibold text-[#334155]"
-        >
-          Password
-        </label>
-        <div className="relative mt-1.5">
+      <div className="space-y-1.5">
+        <Label htmlFor="login-password">Password</Label>
+        <div className="relative">
           <Lock
             className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
             aria-hidden="true"
           />
           <Input
-            id="password"
+            id="login-password"
             name="password"
             type={showPassword ? 'text' : 'password'}
-            required
             autoComplete="current-password"
+            placeholder="Enter password…"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            placeholder="Enter password…"
-            className="pr-16 pl-9"
+            disabled={isSubmitting}
+            required
+            className="h-10 pr-24 pl-9.5"
           />
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
-            aria-label={showPassword ? 'Hide password' : 'Show password'}
-            className="absolute inset-y-1 right-1 inline-flex items-center gap-1 rounded-md px-2 text-xs font-semibold text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+            className="absolute inset-y-1 right-1 inline-flex items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[#475569] transition-colors hover:bg-[#F5F8FD] hover:text-[#0B1D3A] focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/30 focus-visible:outline-none"
           >
             {showPassword ? (
               <>
                 <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Hide</span>
+                <span>Hide password</span>
               </>
             ) : (
               <>
                 <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Show</span>
+                <span>Show password</span>
               </>
             )}
           </button>
@@ -152,10 +141,10 @@ export function LoginForm() {
 
       <Button
         type="submit"
-        variant="dark"
+        variant="primary"
         size="lg"
         disabled={isSubmitting}
-        className="w-full"
+        className="mt-2 h-11 w-full"
       >
         {isSubmitting ? 'Signing in…' : 'Sign in'}
       </Button>

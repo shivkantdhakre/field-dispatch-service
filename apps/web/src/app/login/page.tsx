@@ -1,96 +1,105 @@
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import {
-  ArrowLeft,
-  CalendarClock,
-  ClipboardCheck,
-  ShieldCheck,
-} from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, CalendarCheck2, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { LoginForm } from '@/components/LoginForm';
+import { DotPattern } from '@/components/motion/dot-pattern';
 import { getCurrentUser } from '@/lib/auth-server';
 
-export const dynamic = 'force-dynamic';
-
 export default async function LoginPage() {
-  const user = await getCurrentUser();
-  if (user) {
+  const sessionUser = await getCurrentUser();
+  if (sessionUser) {
     redirect('/dashboard');
   }
 
   return (
-    <main className="flex min-h-screen flex-col justify-center bg-[#F4F6F9] px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto w-full max-w-4xl">
-        <div className="mb-4 flex items-center justify-between">
+    <main className="relative flex min-h-screen flex-col justify-center bg-[#FAF8F2] px-4 py-10 text-[#0B1D3A] sm:px-6">
+      <DotPattern
+        width={24}
+        height={24}
+        cr={1}
+        className="opacity-30 [mask-image:radial-gradient(ellipse_at_center,white,transparent_80%)]"
+      />
+
+      <div className="relative mx-auto w-full max-w-4xl">
+        <div className="mb-4">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A]"
+            className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#475569] transition-colors hover:bg-white hover:text-[#0B1D3A]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Back to overview</span>
+            <span>Back to Field Service Dispatch</span>
           </Link>
         </div>
 
-        <div className="shadow-overlay grid overflow-hidden rounded-2xl border border-[#DCE2EA] bg-white lg:grid-cols-12">
-          <div className="flex flex-col justify-between bg-[#0E1726] p-7 text-white sm:p-9 lg:col-span-5">
+        <div className="grid overflow-hidden rounded-3xl border border-[#DCE6F5] bg-white shadow-xl lg:grid-cols-12">
+          {/* Branded Operations Context Rail */}
+          <div className="fsd-panel-cobalt flex flex-col justify-between p-7 text-white sm:p-8 lg:col-span-5">
             <div>
-              <div className="flex items-center gap-2.5">
-                <BrandMark size="md" />
+              <div className="flex items-center gap-3">
+                <BrandMark tone="hero" size="md" />
                 <div>
-                  <span className="block text-base font-bold tracking-tight text-white">
+                  <p className="font-display text-lg font-extrabold tracking-tight text-white">
                     Field Service Dispatch
-                  </span>
+                  </p>
+                  <p className="text-xs text-[#E0F2FE]">
+                    Operations Control Plane
+                  </p>
                 </div>
               </div>
 
-              <h1 className="mt-6 text-xl font-bold tracking-tight text-balance text-white sm:text-2xl">
-                Dispatch and field operations portal
+              <h1 className="mt-7 font-display text-4xl font-extrabold leading-[0.98] tracking-tight text-white">
+                Coordinate crews without double bookings.
               </h1>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#CBD5E1]">
-                Sign in with your assigned account to manage service schedules,
-                dispatch crews, and log on-site work progress.
+              <p className="mt-3 text-sm leading-relaxed text-[#EFF6FF]">
+                Sign in with your operational account to access dispatcher scheduling
+                boards or technician mobile work orders.
               </p>
             </div>
 
-            <ul className="mt-8 space-y-3 border-t border-[#1E2E48] pt-6 text-xs text-[#CBD5E1]">
-              <li className="flex items-center gap-2.5">
-                <CalendarClock
-                  className="h-4 w-4 shrink-0 text-[#38BDF8]"
-                  aria-hidden="true"
-                />
-                <span>Real-time overlap validation on technician slots</span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <ClipboardCheck
-                  className="h-4 w-4 shrink-0 text-[#2DD4BF]"
-                  aria-hidden="true"
-                />
-                <span>Stepwise field updates, parts ledger, and notes</span>
-              </li>
-              <li className="flex items-center gap-2.5">
+            <ul className="mt-8 space-y-3 border-t border-white/20 pt-6 text-xs text-[#EFF6FF]">
+              <li className="flex items-start gap-2.5">
                 <ShieldCheck
-                  className="h-4 w-4 shrink-0 text-[#F59E0B]"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#FEF08A]"
                   aria-hidden="true"
                 />
-                <span>HttpOnly same-origin session protection</span>
+                <span>
+                  Conflict-free assignment locks validated transactionally on the server
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <CalendarCheck2
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#E0F2FE]"
+                  aria-hidden="true"
+                />
+                <span>
+                  Timezone-anchored schedules and schedule-versioned running-late alerts
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <LockKeyhole
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#FEF08A]"
+                  aria-hidden="true"
+                />
+                <span>
+                  Same-origin HTTP-only session cookie with strict role access boundaries
+                </span>
               </li>
             </ul>
           </div>
 
-          <div className="p-7 sm:p-9 lg:col-span-7">
-            <div className="mx-auto max-w-md">
-              <h2 className="text-xl font-bold tracking-tight text-[#0F172A]">
-                Sign in to your account
+          {/* Auth Entry Form */}
+          <div className="bg-white p-7 sm:p-8 lg:col-span-7 lg:p-10">
+            <div className="mb-6">
+              <h2 className="font-display text-3xl font-extrabold tracking-tight text-[#0B1D3A]">
+                Sign in to your workspace
               </h2>
-              <p className="mt-1.5 text-sm text-[#475569]">
-                Enter the email address and password assigned to your
-                dispatcher or technician profile.
+              <p className="mt-1 text-sm text-[#475569]">
+                Enter your dispatcher or technician credentials to continue.
               </p>
-
-              <div className="mt-6">
-                <LoginForm />
-              </div>
             </div>
+
+            <LoginForm />
           </div>
         </div>
       </div>
