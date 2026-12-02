@@ -1,13 +1,35 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import { Providers } from '@/components/Providers';
 import './globals.css';
 
-const plusJakartaSans = localFont({
-  src: '../../node_modules/@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2',
-  weight: '200 800',
+const barlowCondensed = localFont({
+  src: [
+    {
+      path: '../../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2',
+      weight: '600',
+      style: 'normal',
+    },
+    {
+      path: '../../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+    {
+      path: '../../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-800-normal.woff2',
+      weight: '800',
+      style: 'normal',
+    },
+  ],
+  variable: '--font-barlow-condensed',
+  display: 'swap',
+});
+
+const onest = localFont({
+  src: '../../node_modules/@fontsource-variable/onest/files/onest-latin-wght-normal.woff2',
+  weight: '100 900',
   style: 'normal',
-  variable: '--font-jakarta',
+  variable: '--font-onest',
   display: 'swap',
 });
 
@@ -20,22 +42,31 @@ const jetBrainsMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: 'Field Service Dispatch',
+  title: {
+    default: 'Field Service Dispatch',
+    template: '%s · Field Service Dispatch',
+  },
   description:
-    'Dispatch and field operations management system for conflict-free technician scheduling, field execution tracking, and immutable work history.',
+    'Coordinate service jobs, conflict-free technician schedules, field lifecycle milestones, parts, and daily dispatch sheets.',
+};
+
+export const viewport: Viewport = {
+  themeColor: '#1D4ED8',
+  width: 'device-width',
+  initialScale: 1,
 };
 
 export default function RootLayout({
   children,
-}: Readonly<{
+}: {
   children: React.ReactNode;
-}>) {
+}) {
   return (
     <html
       lang="en"
-      className={`${plusJakartaSans.variable} ${jetBrainsMono.variable}`}
+      className={`${barlowCondensed.variable} ${onest.variable} ${jetBrainsMono.variable}`}
     >
-      <body className="min-h-screen bg-[#F4F6F9] font-sans text-[#0F172A] antialiased">
+      <body className="min-h-screen bg-[#FAF8F2] font-sans text-[#0B1D3A] antialiased">
         <Providers>{children}</Providers>
       </body>
     </html>

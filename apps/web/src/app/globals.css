@@ -1,128 +1,255 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 @theme inline {
-  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-onest), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-barlow-condensed), var(--font-onest), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 }
 
 :root {
   color-scheme: light;
-  --bg-canvas: #F4F6F9;
+
+  /* Core cohesive brand palette (Royal Cobalt, Clear Sky, Butter Yellow, Warm Cream, Midnight Navy) */
+  --background: #FAF8F2;
+  --foreground: #0B1D3A;
+  --card: #FFFFFF;
+  --card-foreground: #0B1D3A;
+  --popover: #FFFFFF;
+  --popover-foreground: #0B1D3A;
+  --primary: #1D4ED8;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EFF6FF;
+  --secondary-foreground: #0B1D3A;
+  --muted: #F5F7FB;
+  --muted-foreground: #52627A;
+  --accent: #E0F2FE;
+  --accent-foreground: #123D8B;
+  --destructive: #B91C1C;
+  --destructive-foreground: #FFFFFF;
+  --border: #DCE6F5;
+  --input: #DCE6F5;
+  --ring: #1D4ED8;
+
+  /* Domain tokens */
+  --bg-canvas: #FAF8F2;
+  --bg-ops-canvas: #F5F8FD;
   --bg-surface: #FFFFFF;
-  --bg-surface-muted: #F8FAFC;
-  --bg-rail: #0E1726;
-  --bg-rail-active: #1A2942;
-  --ink-primary: #0F172A;
+  --bg-surface-muted: #F7FAFF;
+  --bg-cream: #FFFDF5;
+  --bg-sky-soft: #E0F2FE;
+  --bg-sky-ring: #CFEBFD;
+  --bg-butter: #FDE047;
+  --bg-butter-soft: #FEF9C3;
+  --bg-butter-tint: #FFFBEB;
+  --ink-primary: #0B1D3A;
   --ink-secondary: #475569;
   --ink-muted: #64748B;
-  --border-hairline: #DCE2EA;
-  --border-strong: #B8C4D4;
+  --ink-butter: #854D0E;
+  --border-hairline: #DCE6F5;
+  --border-strong: #B6C8E2;
   --accent-primary: #1D4ED8;
-  --accent-primary-hover: #1E40AF;
-  --accent-signal: #D97706;
+  --accent-primary-hover: #1740B8;
+  --accent-sky: #0284C7;
+  --accent-signal: #B45309;
+
+  /* Calibrated motion curves & durations (Emil Kowalski design engineering) */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-@layer base {
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  caret-color: var(--primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: #FEF08A;
+  color: #0B1D3A;
+}
+
+h1,
+h2,
+.font-display {
+  font-family: var(--font-display);
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+/* Keyboard-accessible focus rings */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Smooth scrolling on fine-pointer desktops; anchor offset avoids sticky header collision */
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5.5rem;
+}
+
+@media (pointer: fine) {
   html {
-    background-color: var(--bg-canvas);
-    color: var(--ink-primary);
-    font-family: var(--font-sans);
-    scroll-behavior: smooth;
-  }
-
-  body {
-    background-color: var(--bg-canvas);
-    color: var(--ink-primary);
-    min-height: 100vh;
-    overflow-x: clip;
-  }
-
-  ::selection {
-    background-color: #DBEAFE;
-    color: #0F172A;
-  }
-
-  select,
-  input,
-  textarea {
-    color-scheme: light;
-  }
-
-  :focus-visible {
-    outline: 2px solid #1D4ED8;
-    outline-offset: 2px;
-  }
-
-  button,
-  a,
-  select,
-  input,
-  textarea {
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: rgba(29, 78, 216, 0.12);
+    overscroll-behavior: none;
   }
 }
 
+/* Tabular figure discipline across telemetry, tables, and counters */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
+/* Crisp single-layer card surface (no double-border nesting) */
 .fsd-surface {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
-  border-radius: 0.875rem;
+  border-radius: 1rem;
 }
 
-.fsd-surface-muted {
+/* Subtle inset shelf surface for grouped operational sections */
+.fsd-inset {
   background-color: var(--bg-surface-muted);
-  border: 1px solid var(--border-hairline);
-  border-radius: 0.875rem;
+  border-radius: 0.75rem;
+}
+
+/* Reference blue-to-sky hero backdrop */
+.fsd-hero-sky {
+  background: linear-gradient(
+    180deg,
+    #164ED8 0%,
+    #1F66EE 30%,
+    #52A7FA 62%,
+    #9DD5FC 86%,
+    #D6EEFE 100%
+  );
+}
+
+/* White canvas with subtle bottom-left butter glow for Services Showcase */
+.fsd-services-warm {
+  background:
+    radial-gradient(
+      52% 44% at 12% 98%,
+      rgba(254, 240, 138, 0.52) 0%,
+      rgba(254, 249, 195, 0.24) 55%,
+      rgba(255, 255, 255, 0) 100%
+    ),
+    #FFFFFF;
+}
+
+/* Rich high-contrast cobalt gradient for CTA banners & auth rails */
+.fsd-panel-cobalt {
+  background: linear-gradient(
+    155deg,
+    #164ED8 0%,
+    #1D4ED8 55%,
+    #0369A1 100%
+  );
+}
+
+/* Warm butter-yellow radial glow wash matching the reference Why Choose Us band */
+.fsd-butter-glow {
+  background:
+    radial-gradient(
+      76% 64% at 50% 48%,
+      rgba(254, 240, 138, 0.72) 0%,
+      rgba(254, 249, 195, 0.44) 52%,
+      rgba(255, 251, 235, 0.08) 100%
+    ),
+    #FFFBEB;
+}
+
+/* Elevation strictly reserved for overlays/popovers and lifted hero cards */
+.shadow-popover {
+  box-shadow:
+    0 2px 6px rgba(11, 29, 58, 0.05),
+    0 12px 28px -6px rgba(11, 29, 58, 0.11);
 }
 
 .shadow-overlay {
   box-shadow:
-    0 20px 44px -12px rgba(15, 23, 42, 0.18),
-    0 4px 14px -2px rgba(15, 23, 42, 0.08);
+    0 8px 20px -4px rgba(11, 29, 58, 0.1),
+    0 24px 48px -12px rgba(11, 29, 58, 0.18);
 }
 
-.shadow-popover {
-  box-shadow:
-    0 12px 28px -6px rgba(15, 23, 42, 0.14),
-    0 2px 8px -2px rgba(15, 23, 42, 0.06);
+/* Responsive tactile feedback gated cleanly to fine pointers */
+.fsd-interactive-btn {
+  cursor: pointer;
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .fsd-interactive-btn {
-    transition:
-      background-color 160ms var(--ease-out),
-      border-color 160ms var(--ease-out),
-      color 160ms var(--ease-out),
-      transform 140ms var(--ease-out);
-  }
   .fsd-interactive-btn:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.97);
   }
 }
 
-/* Subtle scrollbar polish */
-::-webkit-scrollbar {
+/* Subtle photo hover zoom inside rounded frames */
+.fsd-photo-frame img {
+  transition: transform 280ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fsd-photo-frame:hover img {
+    transform: scale(1.03);
+  }
+}
+
+/* Safe word-break utility for unbreakable URLs/SKUs/emails while keeping normal spaced words clean */
+.overflow-wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+/* Subtle custom scrollbar matching brand chrome */
+.fsd-scroll::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-::-webkit-scrollbar-track {
+.fsd-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+.fsd-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--border-hairline);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+.fsd-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--border-strong);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -130,7 +257,20 @@
     scroll-behavior: auto;
   }
 
-  .fsd-interactive-btn:active:not(:disabled) {
+  .fsd-interactive-btn,
+  .fsd-photo-frame img {
+    transition-duration: 1ms;
+  }
+
+  .fsd-interactive-btn:active:not(:disabled),
+  .fsd-photo-frame:hover img {
     transform: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

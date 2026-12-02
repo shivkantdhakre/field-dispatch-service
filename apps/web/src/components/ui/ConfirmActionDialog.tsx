@@ -1,20 +1,16 @@
 'use client';
 
-import { AlertTriangle, RotateCcw } from 'lucide-react';
-import { Button } from './Button';
-import { ModalDialog } from './ModalDialog';
-
-interface ConfirmActionDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: string;
-  description: string;
-  confirmLabel: string;
-  cancelLabel?: string;
-  tone?: 'warning' | 'success';
-  isBusy?: boolean;
-  onConfirm: () => void;
-}
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { cn } from '@/lib/utils';
 
 export function ConfirmActionDialog({
   open,
@@ -26,43 +22,70 @@ export function ConfirmActionDialog({
   tone = 'warning',
   isBusy = false,
   onConfirm,
-}: ConfirmActionDialogProps) {
-  const isWarning = tone === 'warning';
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  tone?: 'danger' | 'warning' | 'success';
+  isBusy?: boolean;
+  onConfirm: () => void;
+}) {
+  const toneIcon =
+    tone === 'success' ? (
+      <CheckCircle2 className="h-5 w-5 text-[#15803D]" aria-hidden="true" />
+    ) : tone === 'danger' ? (
+      <AlertTriangle className="h-5 w-5 text-[#B91C1C]" aria-hidden="true" />
+    ) : (
+      <Info className="h-5 w-5 text-[#854D0E]" aria-hidden="true" />
+    );
+
+  const iconBg =
+    tone === 'success'
+      ? 'border-[#BBF7D0] bg-[#F0FDF4]'
+      : tone === 'danger'
+        ? 'border-[#FECACA] bg-[#FEF2F2]'
+        : 'border-[#FDE047] bg-[#FEF9C3]';
+
+  const confirmVariant =
+    tone === 'success'
+      ? 'success'
+      : tone === 'danger'
+        ? 'danger'
+        : 'primary';
 
   return (
-    <ModalDialog
+    <Dialog
       open={open}
       onOpenChange={(next) => {
         if (!isBusy) onOpenChange(next);
       }}
-      ariaLabel={title}
-      title={title}
-      maxWidthClassName="max-w-md"
     >
-      <div className="p-6">
+      <DialogContent
+        aria-label={title}
+        showCloseButton={!isBusy}
+        className="max-w-md"
+      >
         <div className="flex items-start gap-3.5">
           <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
-              isWarning
-                ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
-                : 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
-            }`}
-          >
-            {isWarning ? (
-              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
-            ) : (
-              <RotateCcw className="h-5 w-5" aria-hidden="true" />
+            className={cn(
+              'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border',
+              iconBg,
             )}
+          >
+            {toneIcon}
           </div>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-bold text-[#0F172A]">{title}</h2>
-            <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
+          <DialogHeader className="min-w-0 flex-1">
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription className="overflow-wrap-anywhere">
               {description}
-            </p>
-          </div>
+            </DialogDescription>
+          </DialogHeader>
         </div>
 
-        <div className="mt-6 flex flex-wrap justify-end gap-2.5 border-t border-[#E2E8F0] pt-4">
+        <DialogFooter className="mt-2">
           <Button
             variant="secondary"
             size="md"
@@ -72,15 +95,15 @@ export function ConfirmActionDialog({
             {cancelLabel}
           </Button>
           <Button
-            variant={isWarning ? 'warning' : 'success'}
+            variant={confirmVariant}
             size="md"
             disabled={isBusy}
             onClick={onConfirm}
           >
-            {confirmLabel}
+            {isBusy ? 'Processing…' : confirmLabel}
           </Button>
-        </div>
-      </div>
-    </ModalDialog>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
