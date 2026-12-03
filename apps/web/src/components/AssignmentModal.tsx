@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   CheckCircle2,
@@ -68,37 +68,35 @@ export function AssignmentModal({
     setJob(initialJob);
   }, [initialJob]);
 
-  useEffect(() => {
-    let active = true;
-    const loadTechnicians = async () => {
-      setIsLoadingTechs(true);
-      setTechLoadError(null);
-      try {
-        const res = await fetch('/api/technicians', { cache: 'no-store' });
-        if (!res.ok) {
-          throw new Error('Unable to load active technicians.');
-        }
-        const data = (await res.json()) as ActiveTechnicianSummary[];
-        if (active) {
-          setTechnicians(data);
-        }
-      } catch (err) {
-        if (active) {
-          setTechLoadError(
-            err instanceof Error ? err.message : 'Failed to load technicians.',
-          );
-        }
-      } finally {
-        if (active) {
-          setIsLoadingTechs(false);
-        }
+  const loadTechnicians = useCallback(async () => {
+    setIsLoadingTechs(true);
+    setTechLoadError(null);
+    try {
+      const res = await fetch('/api/technicians', { cache: 'no-store' });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as unknown;
+        const msg =
+          body && typeof body === 'object' && 'message' in body
+            ? Array.isArray((body as { message?: unknown }).message)
+              ? ((body as { message: unknown[] }).message).join(', ')
+              : String((body as { message?: unknown }).message)
+            : 'Unable to load active technicians.';
+        throw new Error(msg);
       }
-    };
-    void loadTechnicians();
-    return () => {
-      active = false;
-    };
+      const data = (await res.json()) as ActiveTechnicianSummary[];
+      setTechnicians(data);
+    } catch (err) {
+      setTechLoadError(
+        err instanceof Error ? err.message : 'Failed to load technicians.',
+      );
+    } finally {
+      setIsLoadingTechs(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadTechnicians();
+  }, [loadTechnicians]);
 
   const assignedIds = useMemo(
     () => new Set(job.assignedTechnicians.map((t) => t.id)),
@@ -116,6 +114,20 @@ export function AssignmentModal({
       );
     });
   }, [technicians, assignedIds, searchTerm]);
+
+  useEffect(() => {
+    if (
+      selectedTechId &&
+      !availableForAdd.some((tech) => tech.id === selectedTechId)
+    ) {
+      setSelectedTechId('');
+    }
+  }, [availableForAdd, selectedTechId]);
+
+  const isLockedJob = job.archivedAt !== null || job.status === 'COMPLETED';
+  const isLastTechInProgress =
+    job.assignedTechnicians.length === 1 &&
+    (job.status === 'EN_ROUTE' || job.status === 'ON_SITE');
 
   const refreshJob = async () => {
     setIsRefreshing(true);
@@ -144,7 +156,7 @@ export function AssignmentModal({
   };
 
   const handleAssign = async () => {
-    if (!selectedTechId) return;
+    if (!selectedTechId || isSubmitting || isLockedJob) return;
     setIsSubmitting(true);
     setErrorData(null);
     setSuccessMessage(null);
@@ -176,7 +188,9 @@ export function AssignmentModal({
   };
 
   const handleConfirmReplace = async (assignment: AssignedTechnicianSummary) => {
-    if (!replacementTechId || !assignment.assignmentId) return;
+    if (!replacementTechId || !assignment.assignmentId || isSubmitting || isLockedJob) {
+      return;
+    }
     setIsSubmitting(true);
     setErrorData(null);
     setSuccessMessage(null);
@@ -212,7 +226,7 @@ export function AssignmentModal({
   };
 
   const handleConfirmRemove = async (assignment: AssignedTechnicianSummary) => {
-    if (!assignment.assignmentId) return;
+    if (!assignment.assignmentId || isSubmitting || isLockedJob) return;
     setIsSubmitting(true);
     setErrorData(null);
     setSuccessMessage(null);
@@ -306,16 +320,34 @@ export function AssignmentModal({
         ) : null}
 
         {successMessage ? (
-          <div className="flex items-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 text-sm font-medium text-[#15803D]">
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 py-2.5 text-sm font-medium text-[#15803D]"
+          >
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{successMessage}</span>
           </div>
         ) : null}
 
+        {isLockedJob ? (
+          <div className="rounded-xl border border-[#FDE047] bg-[#FEF9C3] px-4 py-3 text-sm font-medium text-[#854D0E]">
+            {job.archivedAt
+              ? 'Archived jobs cannot have technician assignments modified until restored.'
+              : 'Completed jobs cannot have technician assignments modified.'}
+          </div>
+        ) : null}
+
         <div>
-          <h3 className="text-xs font-semibold text-[#475569]">
-            Assigned Technicians ({job.assignedTechnicians.length})
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-[#475569]">
+              Assigned Technicians ({job.assignedTechnicians.length})
+            </h3>
+            {isLastTechInProgress ? (
+              <span className="text-xs font-medium text-[#B45309]">
+                In-progress job: replace rather than leaving 0 technicians
+              </span>
+            ) : null}
+          </div>
 
           {job.assignedTechnicians.length === 0 ? (
             <p className="mt-2.5 rounded-xl border border-dashed border-[#B6C8E2] bg-[#F5F8FD] px-4 py-3.5 text-sm text-[#64748B]">
@@ -361,7 +393,7 @@ export function AssignmentModal({
                         </div>
                       </div>
 
-                      {tech.assignmentId ? (
+                      {tech.assignmentId && !isLockedJob ? (
                         <div className="flex flex-wrap items-center gap-2">
                           <Button
                             variant="secondary"
@@ -369,6 +401,7 @@ export function AssignmentModal({
                             disabled={isSubmitting}
                             onClick={() => {
                               setRemovingAssignmentId(null);
+                              setErrorData(null);
                               if (isReplacing) {
                                 setReplacingAssignmentId(null);
                                 setReplacementTechId('');
@@ -390,6 +423,7 @@ export function AssignmentModal({
                             disabled={isSubmitting}
                             onClick={() => {
                               setReplacingAssignmentId(null);
+                              setErrorData(null);
                               setRemovingAssignmentId(
                                 isRemoving ? null : tech.assignmentId,
                               );
@@ -412,11 +446,13 @@ export function AssignmentModal({
                             onChange={(e) =>
                               setReplacementTechId(e.target.value)
                             }
-                            disabled={isSubmitting}
+                            disabled={isSubmitting || candidates.length === 0}
                             className="h-9 text-xs"
                           >
                             <option value="">
-                              Select replacement technician…
+                              {candidates.length === 0
+                                ? 'No other active technician accounts to select'
+                                : 'Select replacement technician…'}
                             </option>
                             {candidates.map((candidate) => (
                               <option key={candidate.id} value={candidate.id}>
@@ -431,15 +467,20 @@ export function AssignmentModal({
                           disabled={isSubmitting || !replacementTechId}
                           onClick={() => void handleConfirmReplace(tech)}
                         >
-                          Confirm Replace
+                          {isSubmitting ? 'Replacing…' : 'Confirm Replace'}
                         </Button>
                       </div>
                     ) : null}
 
                     {isRemoving ? (
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#FECACA] bg-[#FEF2F2] p-2.5 rounded-lg text-xs text-[#991B1B]">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border-t border-[#FECACA] bg-[#FEF2F2] p-2.5 text-xs text-[#991B1B]">
                         <span className="font-medium">
-                          Unassign {tech.name} from this job?
+                          {job.assignedTechnicians.length === 1 &&
+                          job.status === 'ASSIGNED'
+                            ? 'Removing the last technician will revert this job to Unassigned.'
+                            : isLastTechInProgress
+                              ? 'This job is in progress. Removing the last technician will be refused unless replaced.'
+                              : `Unassign ${tech.name} from this job?`}
                         </span>
                         <div className="flex items-center gap-2">
                           <Button
@@ -456,7 +497,7 @@ export function AssignmentModal({
                             disabled={isSubmitting}
                             onClick={() => void handleConfirmRemove(tech)}
                           >
-                            Confirm Remove
+                            {isSubmitting ? 'Removing…' : 'Confirm Remove'}
                           </Button>
                         </div>
                       </div>
@@ -468,67 +509,81 @@ export function AssignmentModal({
           )}
         </div>
 
-        <div className="border-t border-[#DCE6F5] pt-5">
-          <h3 className="text-xs font-semibold text-[#475569]">
-            Add Technician
-          </h3>
+        {!isLockedJob ? (
+          <div className="border-t border-[#DCE6F5] pt-5">
+            <h3 className="text-xs font-semibold text-[#475569]">
+              Add Technician
+            </h3>
 
-          {techLoadError ? (
-            <p className="mt-2 text-sm text-[#B91C1C]">{techLoadError}</p>
-          ) : (
-            <div className="mt-2.5 space-y-3">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
-                  aria-hidden="true"
-                />
-                <Input
-                  type="search"
-                  aria-label="Filter technicians"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Filter technicians by name or email…"
-                  disabled={isLoadingTechs}
-                  className="pl-9"
-                />
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="min-w-0 flex-1">
-                  <Select
-                    aria-label="Select technician to assign"
-                    value={selectedTechId}
-                    onChange={(e) => setSelectedTechId(e.target.value)}
-                    disabled={isLoadingTechs || isSubmitting}
-                  >
-                    <option value="">
-                      {isLoadingTechs
-                        ? 'Loading active technicians…'
-                        : availableForAdd.length === 0
-                          ? 'No matching unassigned technicians'
-                          : 'Choose an active technician…'}
-                    </option>
-                    {availableForAdd.map((tech) => (
-                      <option key={tech.id} value={tech.id}>
-                        {tech.name} ({tech.email})
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-
+            {techLoadError ? (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+                <span>{techLoadError}</span>
                 <Button
-                  variant="primary"
-                  size="md"
-                  disabled={isSubmitting || isLoadingTechs || !selectedTechId}
-                  onClick={() => void handleAssign()}
+                  variant="dangerOutline"
+                  size="xs"
+                  onClick={() => void loadTechnicians()}
+                  className="bg-white"
                 >
-                  <UserPlus className="h-4 w-4" aria-hidden="true" />
-                  <span>Assign Technician</span>
+                  Retry
                 </Button>
               </div>
-            </div>
-          )}
-        </div>
+            ) : (
+              <div className="mt-2.5 space-y-3">
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    type="search"
+                    aria-label="Filter technicians"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Filter technicians by name or email…"
+                    disabled={isLoadingTechs}
+                    className="pl-9"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="min-w-0 flex-1">
+                    <Select
+                      aria-label="Select technician to assign"
+                      value={selectedTechId}
+                      onChange={(e) => setSelectedTechId(e.target.value)}
+                      disabled={isLoadingTechs || isSubmitting}
+                    >
+                      <option value="">
+                        {isLoadingTechs
+                          ? 'Loading active technicians…'
+                          : availableForAdd.length === 0
+                            ? 'No matching unassigned technicians'
+                            : 'Choose an active technician…'}
+                      </option>
+                      {availableForAdd.map((tech) => (
+                        <option key={tech.id} value={tech.id}>
+                          {tech.name} ({tech.email})
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <Button
+                    variant="primary"
+                    size="md"
+                    disabled={isSubmitting || isLoadingTechs || !selectedTechId}
+                    onClick={() => void handleAssign()}
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {isSubmitting ? 'Assigning…' : 'Assign Technician'}
+                    </span>
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
     </ModalDialog>
   );

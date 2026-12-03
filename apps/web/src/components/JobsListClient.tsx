@@ -30,6 +30,7 @@ import { ConfirmActionDialog } from '@/components/ui/ConfirmActionDialog';
 import { Input } from '@/components/ui/input';
 import { ModalDialog } from '@/components/ui/ModalDialog';
 import { Select } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import { getUserInitials } from '@/lib/format';
@@ -143,6 +144,8 @@ export function JobsListClient({
   const [managingJob, setManagingJob] = useState<JobRecord | null>(null);
 
   const [technicians, setTechnicians] = useState<ActiveTechnicianSummary[]>([]);
+  const [isLoadingTechs, setIsLoadingTechs] = useState(false);
+  const [techLoadError, setTechLoadError] = useState<string | null>(null);
   const [selectedJobsMap, setSelectedJobsMap] = useState<
     Record<string, JobRecord>
   >({});
@@ -172,24 +175,31 @@ export function JobsListClient({
     return () => window.clearTimeout(timer);
   }, [searchInput, debouncedQuery]);
 
-  useEffect(() => {
+  const loadTechnicians = useCallback(async () => {
     if (!isDispatcher) return;
-    let active = true;
-    const loadTechs = async () => {
-      try {
-        const res = await fetch('/api/technicians', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = (await res.json()) as ActiveTechnicianSummary[];
-        if (active) setTechnicians(data);
-      } catch {
-        // Silently ignore filter dropdown fetch failure
+    setIsLoadingTechs(true);
+    setTechLoadError(null);
+    try {
+      const res = await fetch('/api/technicians', { cache: 'no-store' });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as unknown;
+        setTechLoadError(
+          extractErrorMessage(payload, 'Unable to load active technicians.'),
+        );
+        return;
       }
-    };
-    void loadTechs();
-    return () => {
-      active = false;
-    };
+      const data = (await res.json()) as ActiveTechnicianSummary[];
+      setTechnicians(data);
+    } catch {
+      setTechLoadError('Network error while loading active technicians.');
+    } finally {
+      setIsLoadingTechs(false);
+    }
   }, [isDispatcher]);
+
+  useEffect(() => {
+    void loadTechnicians();
+  }, [loadTechnicians]);
 
   const dateRangeValidationError =
     scheduledFrom && scheduledTo && scheduledFrom > scheduledTo
@@ -227,11 +237,13 @@ export function JobsListClient({
       const params = new URLSearchParams({
         page: String(page),
         pageSize: '10',
-        includeArchived: String(includeArchived),
         sortBy,
         sortOrder,
       });
 
+      if (isDispatcher && includeArchived) {
+        params.set('includeArchived', 'true');
+      }
       if (debouncedQuery) params.set('search', debouncedQuery);
       if (statusFilter) params.set('status', statusFilter);
       if (priorityFilter) params.set('priority', priorityFilter);
@@ -255,7 +267,25 @@ export function JobsListClient({
         return;
       }
 
-      setJobsData(payload as PaginatedJobsResponse);
+      const data = payload as PaginatedJobsResponse;
+      setJobsData(data);
+
+      setSelectedJobsMap((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const item of data.data) {
+          if (next[item.id]) {
+            if (!isJobBulkEligible(item)) {
+              delete next[item.id];
+              changed = true;
+            } else {
+              next[item.id] = item;
+              changed = true;
+            }
+          }
+        }
+        return changed ? next : prev;
+      });
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
         setErrorMessage('Network error while loading jobs.');
@@ -269,6 +299,7 @@ export function JobsListClient({
     dateRangeValidationError,
     debouncedQuery,
     includeArchived,
+    isDispatcher,
     page,
     priorityFilter,
     scheduledFrom,
@@ -478,7 +509,7 @@ export function JobsListClient({
       notifyLateAlertsChanged();
       if (outcome.summary.failed === 0) {
         toast.success(
-          `Assigned ${outcome.summary.succeeded} jobs cleanly to ${selectedBulkTechName}.`,
+          `Assigned ${outcome.summary.succeeded} ${outcome.summary.succeeded === 1 ? 'job' : 'jobs'} to ${selectedBulkTechName}.`,
         );
       } else {
         toast.warning(
@@ -861,7 +892,10 @@ export function JobsListClient({
 
       {/* Bulk Assignment Control Bar */}
       {isDispatcher &&
-      (initialBulkMode || selectedCount > 0 || bulkOutcome !== null) ? (
+      (initialBulkMode ||
+        selectedCount > 0 ||
+        bulkOutcome !== null ||
+        bulkSubmitError !== null) ? (
         <section
           aria-label="Bulk technician assignment"
           data-testid="bulk-dispatch-bar"
@@ -887,22 +921,43 @@ export function JobsListClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-[220px]">
-                <Select
-                  aria-label="Select technician for bulk assignment"
-                  value={bulkTechId}
-                  disabled={isBulkSubmitting}
-                  onChange={(e) => setBulkTechId(e.target.value)}
-                  className="h-9 text-xs"
-                >
-                  <option value="">Choose active technician…</option>
-                  {technicians.map((tech) => (
-                    <option key={tech.id} value={tech.id}>
-                      {tech.name}
+              {techLoadError ? (
+                <div className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-white px-2.5 py-1.5 text-xs text-[#B91C1C]">
+                  <span>{techLoadError}</span>
+                  <Button
+                    variant="dangerOutline"
+                    size="xs"
+                    onClick={() => void loadTechnicians()}
+                    className="bg-white"
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : (
+                <div className="min-w-[220px]">
+                  <Select
+                    aria-label="Select technician for bulk assignment"
+                    value={bulkTechId}
+                    disabled={isLoadingTechs || isBulkSubmitting}
+                    onChange={(e) => {
+                      setBulkTechId(e.target.value);
+                      setBulkSubmitError(null);
+                    }}
+                    className="h-9 text-xs"
+                  >
+                    <option value="">
+                      {isLoadingTechs
+                        ? 'Loading technicians…'
+                        : 'Choose active technician…'}
                     </option>
-                  ))}
-                </Select>
-              </div>
+                    {technicians.map((tech) => (
+                      <option key={tech.id} value={tech.id}>
+                        {tech.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
 
               <Button
                 variant="primary"
@@ -923,7 +978,11 @@ export function JobsListClient({
                   variant="secondary"
                   size="sm"
                   disabled={isBulkSubmitting}
-                  onClick={() => setSelectedJobsMap({})}
+                  onClick={() => {
+                    setSelectedJobsMap({});
+                    setBulkSubmitError(null);
+                    setShowBulkConfirm(false);
+                  }}
                   className="h-9"
                 >
                   Clear selection
@@ -1033,9 +1092,9 @@ export function JobsListClient({
 
       {/* Jobs Listing */}
       {isLoading && !jobsData ? (
-        <div className="fsd-surface space-y-3 p-6 animate-pulse">
+        <div className="fsd-surface space-y-3 p-6" aria-busy="true">
           {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="h-14 rounded-lg bg-[#F1F5F9]" />
+            <Skeleton key={n} className="h-14 w-full rounded-xl" />
           ))}
         </div>
       ) : errorMessage ? (

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Calendar, Download, FileSpreadsheet } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { extractDateAndTimeInBusinessTz } from '@/lib/datetime';
 import { cn } from '@/lib/utils';
 
 export function DailyCsvExportControl({
@@ -11,11 +12,16 @@ export function DailyCsvExportControl({
   businessTimezone,
   compact = false,
 }: {
-  defaultDate: string;
+  defaultDate?: string;
   businessTimezone: string;
   compact?: boolean;
 }) {
-  const [date, setDate] = useState(defaultDate);
+  const [date, setDate] = useState(
+    () =>
+      defaultDate ||
+      extractDateAndTimeInBusinessTz(new Date().toISOString(), businessTimezone)
+        .date,
+  );
   const [isDownloading, setIsDownloading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -49,7 +55,7 @@ export function DailyCsvExportControl({
 
       const blob = await response.blob();
       const contentDisposition = response.headers.get('content-disposition');
-      const match = contentDisposition?.match(/filename="([^"]+)"/i);
+      const match = contentDisposition?.match(/filename="?([^";\r\n]+)"?/i);
       const filename = match?.[1] || `dispatch-${date}.csv`;
 
       const objectUrl = URL.createObjectURL(blob);
@@ -103,8 +109,12 @@ export function DailyCsvExportControl({
             type="date"
             aria-label="Dispatch export date"
             value={date}
-            onChange={(event) => setDate(event.target.value)}
-            className="h-8.5 rounded-xl border border-[#DCE6F5] bg-white px-2.5 text-xs font-medium text-[#0B1D3A] focus-visible:border-[#1D4ED8] focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/20 focus-visible:outline-none sm:text-sm"
+            disabled={isDownloading}
+            onChange={(event) => {
+              setDate(event.target.value);
+              setErrorMessage(null);
+            }}
+            className="h-8.5 rounded-xl border border-[#DCE6F5] bg-white px-2.5 text-xs font-medium text-[#0B1D3A] focus-visible:border-[#1D4ED8] focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/20 focus-visible:outline-none disabled:opacity-60 sm:text-sm"
           />
           <Button
             variant="secondary"

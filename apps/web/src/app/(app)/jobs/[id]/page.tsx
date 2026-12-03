@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { UnavailableStateIllustration } from '@/components/illustrations/DispatchVisuals';
 import { JobDetailClient } from '@/components/JobDetailClient';
 import { getCurrentUser } from '@/lib/auth-server';
-import { AUTH_COOKIE_NAME } from '@/lib/bff';
+import { AUTH_COOKIE_NAME, isValidUuid } from '@/lib/bff';
 import { getBusinessTimezone, getBackendApiUrl } from '@/lib/server-env';
 import type { JobRecord } from '@/lib/types';
 
@@ -26,21 +26,23 @@ export default async function JobDetailPage({
   const businessTimezone = getBusinessTimezone();
 
   let job: JobRecord | null = null;
-  try {
-    const response = await fetch(`${getBackendApiUrl()}/jobs/${id}`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      cache: 'no-store',
-    });
+  if (isValidUuid(id)) {
+    try {
+      const response = await fetch(`${getBackendApiUrl()}/jobs/${id}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        cache: 'no-store',
+      });
 
-    if (response.ok) {
-      job = (await response.json()) as JobRecord;
+      if (response.ok) {
+        job = (await response.json()) as JobRecord;
+      }
+    } catch {
+      job = null;
     }
-  } catch {
-    job = null;
   }
 
   if (!job) {

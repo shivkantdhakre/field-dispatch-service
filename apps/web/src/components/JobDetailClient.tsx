@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Archive,
   ArrowLeft,
@@ -40,9 +41,12 @@ export function JobDetailClient({
   currentUserId: string;
   businessTimezone: string;
 }) {
+  const router = useRouter();
   const [job, setJob] = useState<JobRecord>(initialJob);
   const [showAssignmentModal, setShowAssignmentModal] = useState(false);
   const [timelineRefreshSignal, setTimelineRefreshSignal] = useState(0);
+  const [partsRefreshTrigger, setPartsRefreshTrigger] = useState(0);
+  const [notesRefreshTrigger, setNotesRefreshTrigger] = useState(0);
   const [partsCount, setPartsCount] = useState(0);
 
   const isDispatcher = role === 'DISPATCHER';
@@ -62,6 +66,7 @@ export function JobDetailClient({
   const handleJobUpdated = (updatedJob: JobRecord) => {
     setJob(updatedJob);
     triggerTimelineRefresh();
+    router.refresh();
   };
 
   const handleRefreshJob = async () => {
@@ -70,6 +75,9 @@ export function JobDetailClient({
       const latest = (await response.json()) as JobRecord;
       setJob(latest);
       triggerTimelineRefresh();
+      setPartsRefreshTrigger((prev) => prev + 1);
+      setNotesRefreshTrigger((prev) => prev + 1);
+      router.refresh();
     }
   };
 
@@ -179,6 +187,7 @@ export function JobDetailClient({
             jobId={job.id}
             businessTimezone={businessTimezone}
             canRecordParts={canRecordParts}
+            refreshTrigger={partsRefreshTrigger}
             onPartRecorded={triggerTimelineRefresh}
             onTotalChange={setPartsCount}
           />
@@ -187,6 +196,7 @@ export function JobDetailClient({
             jobId={job.id}
             businessTimezone={businessTimezone}
             canAddNotes={canAddNotes}
+            refreshTrigger={notesRefreshTrigger}
             onNoteAdded={triggerTimelineRefresh}
           />
         </div>
@@ -298,6 +308,14 @@ export function JobDetailClient({
                   {formatDateTimeInBusinessTz(job.updatedAt, businessTimezone)}
                 </dd>
               </div>
+              {job.archivedAt ? (
+                <div className="flex justify-between gap-2">
+                  <dt>Archived</dt>
+                  <dd className="tabular-nums text-[#0B1D3A]">
+                    {formatDateTimeInBusinessTz(job.archivedAt, businessTimezone)}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           </section>
 

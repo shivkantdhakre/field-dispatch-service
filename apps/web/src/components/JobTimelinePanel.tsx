@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { NoTimelineIllustration } from '@/components/illustrations/DispatchVisuals';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type {
   JobEventRecord,
@@ -36,12 +37,32 @@ const STATUS_LABELS: Record<string, string> = {
   COMPLETED: 'Completed',
 };
 
+function asString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+function asNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const raw = (payload as { message?: string | string[] }).message;
+    if (Array.isArray(raw)) return raw.join(', ');
+    if (typeof raw === 'string' && raw.trim()) return raw;
+  }
+  return fallback;
+}
+
 function formatStatusName(value: string | null): string {
   if (!value) return '—';
   return STATUS_LABELS[value] ?? value;
 }
 
-function getEventPresentation(event: JobEventRecord): {
+function getEventPresentation(
+  event: JobEventRecord,
+  businessTimezone: string,
+): {
   label: string;
   badgeClass: string;
   detail: string | null;
@@ -50,76 +71,107 @@ function getEventPresentation(event: JobEventRecord): {
   const meta = event.metadata ?? {};
 
   switch (event.eventType) {
-    case 'JOB_CREATED':
+    case 'JOB_CREATED': {
+      const customer = asString(meta.customerName);
+      const priority = asString(meta.priority);
+      const startIso = asString(meta.scheduledStartAt);
+      const parts: string[] = [];
+      if (customer) parts.push(`Customer: ${customer}`);
+      if (priority) parts.push(`Priority: ${priority}`);
+      if (startIso) {
+        parts.push(
+          `Scheduled: ${formatDateTimeInBusinessTz(startIso, businessTimezone)}`,
+        );
+      }
       return {
         label: 'Job created',
         badgeClass: 'border-[#CBD5E1] bg-[#F1F5F9] text-[#334155]',
-        detail:
-          typeof meta.customerName === 'string'
-            ? `Customer: ${meta.customerName}`
-            : null,
+        detail: parts.length > 0 ? parts.join(' · ') : null,
         Icon: FilePlus2,
       };
-    case 'JOB_UPDATED':
+    }
+    case 'JOB_UPDATED': {
+      const scheduleChanged = meta.scheduleChanged === true;
+      const changedFields = Array.isArray(meta.changedFields)
+        ? meta.changedFields.filter(
+            (field): field is string => typeof field === 'string',
+          )
+        : [];
+      const versionNote =
+        scheduleChanged &&
+        asNumber(meta.previousScheduleVersion) !== null &&
+        asNumber(meta.newScheduleVersion) !== null
+          ? ` (Schedule v${meta.previousScheduleVersion} → v${meta.newScheduleVersion})`
+          : '';
       return {
-        label: 'Job details updated',
+        label: scheduleChanged
+          ? 'Schedule & details updated'
+          : 'Job details updated',
         badgeClass: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
-        detail: Array.isArray(meta.changedFields)
-          ? `Changed fields: ${(meta.changedFields as string[]).join(', ')}`
-          : null,
+        detail:
+          changedFields.length > 0
+            ? `Updated: ${changedFields.join(', ')}${versionNote}`
+            : null,
         Icon: Pencil,
       };
+    }
     case 'JOB_ARCHIVED':
       return {
         label: 'Job archived',
         badgeClass: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
-        detail: null,
+        detail: 'Moved to archived queue.',
         Icon: Archive,
       };
     case 'JOB_RESTORED':
       return {
         label: 'Job restored',
         badgeClass: 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]',
-        detail: null,
+        detail: 'Returned to active dispatch queue.',
         Icon: RotateCcw,
       };
     case 'TECHNICIAN_ASSIGNED': {
-      if (meta.reassigned === true) {
-        const fromName =
-          typeof meta.fromTechnicianName === 'string'
-            ? meta.fromTechnicianName
-            : 'previous technician';
-        const toName =
-          typeof meta.toTechnicianName === 'string'
-            ? meta.toTechnicianName
-            : 'replacement technician';
+      const techName = asString(meta.technicianName);
+      const isReassign = meta.reason === 'reassignment';
+      const prevTech = asString(meta.reassignedFromTechnicianName);
+      if (isReassign) {
         return {
           label: 'Technician reassigned',
           badgeClass: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
-          detail: `${fromName} → ${toName}`,
+          detail: techName
+            ? prevTech
+              ? `Assigned ${techName} (replacing ${prevTech})`
+              : `Assigned ${techName}`
+            : null,
           Icon: UserRoundCog,
         };
       }
-      const techName =
-        typeof meta.technicianName === 'string'
-          ? meta.technicianName
-          : 'Technician';
       return {
         label: 'Technician assigned',
         badgeClass: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
-        detail: `Assigned ${techName}`,
+        detail: techName ? `Assigned ${techName}` : null,
         Icon: UserCheck,
       };
     }
     case 'TECHNICIAN_UNASSIGNED': {
-      const techName =
-        typeof meta.technicianName === 'string'
-          ? meta.technicianName
-          : 'Technician';
+      const techName = asString(meta.technicianName);
+      const isReassign = meta.reason === 'reassignment';
+      const nextTech = asString(meta.reassignedToTechnicianName);
+      if (isReassign) {
+        return {
+          label: 'Technician unassigned (reassignment)',
+          badgeClass: 'border-[#B6C8E2] bg-[#F5F8FD] text-[#475569]',
+          detail: techName
+            ? nextTech
+              ? `Removed ${techName} in favor of ${nextTech}`
+              : `Removed ${techName}`
+            : null,
+          Icon: UserMinus,
+        };
+      }
       return {
         label: 'Technician unassigned',
         badgeClass: 'border-[#B6C8E2] bg-[#F5F8FD] text-[#475569]',
-        detail: `Removed ${techName}`,
+        detail: techName ? `Removed ${techName}` : null,
         Icon: UserMinus,
       };
     }
@@ -160,17 +212,25 @@ function getEventPresentation(event: JobEventRecord): {
         detail: typeof meta.note === 'string' ? meta.note : null,
         Icon: MessageSquare,
       };
-    case 'JOB_COMPLETED':
+    case 'JOB_COMPLETED': {
+      const completionNote = asString(meta.completionNote);
       return {
         label: 'Job completed',
         badgeClass: 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]',
-        detail:
-          typeof meta.completionNote === 'string' ? meta.completionNote : null,
+        detail: completionNote ? `Completion note: ${completionNote}` : null,
         Icon: CheckCircle2,
+      };
+    }
+    case 'SCHEDULE_CHANGED':
+      return {
+        label: 'Schedule updated',
+        badgeClass: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]',
+        detail: null,
+        Icon: Pencil,
       };
     default:
       return {
-        label: event.eventType,
+        label: 'Activity recorded',
         badgeClass: 'border-[#B6C8E2] bg-[#F5F8FD] text-[#475569]',
         detail: null,
         Icon: History,
@@ -213,19 +273,27 @@ export function JobTimelinePanel({
         );
         const payload = (await res.json().catch(() => null)) as unknown;
         if (!res.ok) {
-          const msg =
-            payload && typeof payload === 'object' && 'message' in payload
-              ? String((payload as { message: unknown }).message)
-              : 'Unable to load immutable timeline.';
+          const msg = extractErrorMessage(
+            payload,
+            'Unable to load immutable timeline.',
+          );
           if (mode === 'replace') setLoadError(msg);
           else setLoadOlderError(msg);
           return;
         }
 
         const data = payload as PaginatedJobEventsResponse;
-        setEvents((prev) =>
-          mode === 'replace' ? data.data : [...prev, ...data.data],
-        );
+        setEvents((prev) => {
+          const combined =
+            mode === 'replace' ? data.data : [...prev, ...data.data];
+          const byId = new Map<string, JobEventRecord>();
+          for (const item of combined) {
+            byId.set(item.id, item);
+          }
+          return Array.from(byId.values()).sort(
+            (a, b) => b.eventSequence - a.eventSequence,
+          );
+        });
         setTotal(data.meta.total);
         setPage(data.meta.page);
         setTotalPages(data.meta.totalPages);
@@ -269,7 +337,7 @@ export function JobTimelinePanel({
           variant="secondary"
           size="xs"
           onClick={() => void loadPage(1, 'replace')}
-          disabled={isInitialLoading}
+          disabled={isInitialLoading || isLoadingOlder}
         >
           <RefreshCw
             className={cn('h-3 w-3', isInitialLoading && 'animate-spin')}
@@ -281,7 +349,11 @@ export function JobTimelinePanel({
 
       <div className="mt-4">
         {isInitialLoading ? (
-          <div className="h-32 animate-pulse rounded-xl border border-[#DCE6F5] bg-[#F5F8FD]" />
+          <div className="space-y-2.5" aria-busy="true">
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <Skeleton className="h-16 w-full rounded-xl" />
+          </div>
         ) : loadError ? (
           <div
             role="alert"
@@ -307,7 +379,7 @@ export function JobTimelinePanel({
         ) : (
           <ol className="relative space-y-3 border-l border-[#DCE6F5] ml-2.5 pl-4">
             {events.map((ev) => {
-              const info = getEventPresentation(ev);
+              const info = getEventPresentation(ev, businessTimezone);
               const Icon = info.Icon;
               return (
                 <li key={ev.id} className="relative">

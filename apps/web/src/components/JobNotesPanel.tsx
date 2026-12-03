@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import { getUserInitials } from '@/lib/format';
 import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
@@ -29,11 +30,13 @@ export function JobNotesPanel({
   jobId,
   businessTimezone,
   canAddNotes,
+  refreshTrigger = 0,
   onNoteAdded,
 }: {
   jobId: string;
   businessTimezone: string;
   canAddNotes: boolean;
+  refreshTrigger?: number;
   onNoteAdded: () => void;
 }) {
   const [notes, setNotes] = useState<JobEventRecord[]>([]);
@@ -76,9 +79,17 @@ export function JobNotesPanel({
         }
 
         const data = payload as PaginatedJobEventsResponse;
-        setNotes((prev) =>
-          mode === 'replace' ? data.data : [...prev, ...data.data],
-        );
+        setNotes((prev) => {
+          const combined =
+            mode === 'replace' ? data.data : [...prev, ...data.data];
+          const byId = new Map<string, JobEventRecord>();
+          for (const item of combined) {
+            byId.set(item.id, item);
+          }
+          return Array.from(byId.values()).sort(
+            (a, b) => a.eventSequence - b.eventSequence,
+          );
+        });
         setTotal(data.meta.total);
         setPage(data.meta.page);
         setTotalPages(data.meta.totalPages);
@@ -96,15 +107,22 @@ export function JobNotesPanel({
 
   useEffect(() => {
     void loadPage(1, 'replace');
-  }, [loadPage]);
+  }, [loadPage, refreshTrigger]);
 
   const handleAddNote = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting || !canAddNotes) {
+      return;
+    }
     setSubmitError(null);
 
     const trimmed = noteInput.trim();
     if (!trimmed) {
       setSubmitError('Note text is required.');
+      return;
+    }
+    if (trimmed.length > 4000) {
+      setSubmitError('Note cannot exceed 4000 characters.');
       return;
     }
 
@@ -135,7 +153,7 @@ export function JobNotesPanel({
   };
 
   const hasOlder = page < totalPages;
-  const displayedNotes = [...notes].reverse();
+  const displayedNotes = notes;
 
   return (
     <section
@@ -187,7 +205,10 @@ export function JobNotesPanel({
 
       <div className="mt-4">
         {isInitialLoading ? (
-          <div className="h-24 animate-pulse rounded-xl border border-[#DCE6F5] bg-[#F5F8FD]" />
+          <div className="space-y-2.5" aria-busy="true">
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <Skeleton className="h-16 w-full rounded-xl" />
+          </div>
         ) : loadError ? (
           <div
             role="alert"
@@ -287,7 +308,7 @@ export function JobNotesPanel({
               type="submit"
               variant="primary"
               size="sm"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !noteInput.trim()}
             >
               <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{isSubmitting ? 'Adding…' : 'Add Note'}</span>

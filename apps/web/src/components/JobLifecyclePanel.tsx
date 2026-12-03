@@ -95,6 +95,9 @@ export function JobLifecyclePanel({
     targetStatus: 'EN_ROUTE' | 'ON_SITE' | 'COMPLETED',
     note?: string,
   ) => {
+    if (isUpdating || !canTechnicianAct) {
+      return;
+    }
     setErrorData(null);
     setValidationError(null);
     setIsUpdating(true);
@@ -328,12 +331,17 @@ export function JobLifecyclePanel({
                   className="space-y-3 rounded-xl border border-[#DCE6F5] bg-[#F5F8FD] p-4"
                 >
                   <div>
-                    <label
-                      htmlFor="completion-note"
-                      className="block text-xs font-semibold text-[#334155]"
-                    >
-                      Completion Note
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="completion-note"
+                        className="block text-xs font-semibold text-[#334155]"
+                      >
+                        Completion Note
+                      </label>
+                      <span className="tabular-nums font-mono text-[11px] text-[#64748B]">
+                        {completionNote.length}/4000
+                      </span>
+                    </div>
                     <Textarea
                       id="completion-note"
                       rows={3}
@@ -345,6 +353,13 @@ export function JobLifecyclePanel({
                       className="mt-1.5"
                     />
                   </div>
+
+                  {partsCount === 0 ? (
+                    <p className="rounded-lg border border-[#FDE047] bg-[#FEF9C3] px-3 py-2 text-xs font-medium text-[#854D0E]">
+                      No parts have been recorded for this job yet. Completion
+                      requires at least one recorded part.
+                    </p>
+                  ) : null}
 
                   {validationError ? (
                     <p

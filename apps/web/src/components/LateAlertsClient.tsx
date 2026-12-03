@@ -39,7 +39,15 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
-function formatOverdueDuration(minutesLate: number): string {
+function formatOverdueDuration(
+  minutesLate: number,
+  overdueSeconds?: number,
+): string {
+  if (minutesLate < 1) {
+    return typeof overdueSeconds === 'number' && overdueSeconds > 0
+      ? '< 1 min overdue'
+      : 'Just now (0m overdue)';
+  }
   if (minutesLate < 60) {
     return `${minutesLate} min overdue`;
   }
@@ -91,6 +99,10 @@ export function LateAlertsClient({
       }
 
       const data = payload as PaginatedLateAlertsResponse;
+      if (targetPage > 1 && data.data.length === 0 && data.meta.total > 0) {
+        setPage((prev) => Math.max(1, prev - 1));
+        return;
+      }
       setAlertsData(data);
       notifyLateAlertsChanged();
     } catch (err) {
@@ -110,6 +122,9 @@ export function LateAlertsClient({
   }, [loadAlerts, page]);
 
   const handleDismiss = async (alert: LateAlertItem) => {
+    if (dismissingJobId) {
+      return;
+    }
     setActionError(null);
     setActionNotice(null);
     setDismissingJobId(alert.jobId);
@@ -128,7 +143,7 @@ export function LateAlertsClient({
       if (!response.ok) {
         const msg = extractErrorMessage(
           payload,
-          'Unable to dismiss alert cleanly.',
+          'Unable to dismiss late alert.',
         );
         setActionError(msg);
         if (response.status === 409) {
@@ -141,7 +156,27 @@ export function LateAlertsClient({
       setActionNotice(message);
       toast.success(message);
 
-      if (alertsData && alertsData.data.length === 1 && page > 1) {
+      setAlertsData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          data: prev.data.filter(
+            (item) =>
+              !(
+                item.jobId === alert.jobId &&
+                item.scheduleVersion === alert.scheduleVersion
+              ),
+          ),
+          meta: {
+            ...prev.meta,
+            total: Math.max(0, prev.meta.total - 1),
+          },
+        };
+      });
+
+      notifyLateAlertsChanged();
+
+      if (alertsData && alertsData.data.length <= 1 && page > 1) {
         setPage((prev) => Math.max(1, prev - 1));
       } else {
         await loadAlerts(page);
@@ -253,7 +288,7 @@ export function LateAlertsClient({
             const isDismissing = dismissingJobId === alert.jobId;
             return (
               <article
-                key={alert.jobId}
+                key={`${alert.jobId}-v${alert.scheduleVersion}`}
                 data-testid={`late-alert-card-${alert.jobId}`}
                 className="fsd-surface flex flex-col gap-4 border-[#FECACA] bg-white p-5 sm:flex-row sm:items-start sm:justify-between"
               >
@@ -269,7 +304,12 @@ export function LateAlertsClient({
                         className="h-3 w-3 shrink-0"
                         aria-hidden="true"
                       />
-                      <span>{formatOverdueDuration(alert.overdueMinutes)}</span>
+                      <span>
+                        {formatOverdueDuration(
+                          alert.overdueMinutes,
+                          alert.overdueSeconds,
+                        )}
+                      </span>
                     </Badge>
                     <Badge variant="default" className="font-mono">
                       Schedule v{alert.scheduleVersion}
@@ -278,7 +318,12 @@ export function LateAlertsClient({
 
                   <div>
                     <h2 className="overflow-wrap-anywhere font-display text-lg font-extrabold text-[#0B1D3A]">
-                      {alert.customerName}
+                      <Link
+                        href={`/jobs/${alert.jobId}`}
+                        className="hover:text-[#1D4ED8] hover:underline"
+                      >
+                        {alert.customerName}
+                      </Link>
                     </h2>
                     <p className="mt-0.5 flex items-start gap-1.5 text-sm text-[#475569]">
                       <MapPin
@@ -334,7 +379,7 @@ export function LateAlertsClient({
                   <Button
                     variant="dangerOutline"
                     size="sm"
-                    disabled={isDismissing}
+                    disabled={dismissingJobId !== null}
                     onClick={() => void handleDismiss(alert)}
                     className="h-9"
                   >

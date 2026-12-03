@@ -155,9 +155,9 @@ export default async function TechniciansPage() {
                       </span>
                     </TableCell>
                     <TableCell className="align-middle">
-                      <Badge variant="success">
+                      <Badge variant={tech.isActive ? 'success' : 'default'}>
                         <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                        <span>Active</span>
+                        <span>{tech.isActive ? 'Active' : 'Inactive'}</span>
                       </Badge>
                     </TableCell>
                   </TableRow>

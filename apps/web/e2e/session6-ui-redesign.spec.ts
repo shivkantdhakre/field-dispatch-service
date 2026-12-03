@@ -486,7 +486,7 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     ).toBeVisible();
     await page.getByRole('button', { name: 'Priya (Open)' }).click();
     await expect(
-      page.getByText('Assigned cleanly · Schedule v4 synced.'),
+      page.getByText('Schedule verified · v4 synced.'),
     ).toBeVisible();
 
     await page
@@ -670,6 +670,45 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     await expect(page.getByText('10 minutes')).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(page, '/jobs/new-long-customer @ 390x844');
+
+    // Regression checks: invalid UUID guard + AssignmentModal replacement timeline metadata
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/jobs/not-a-valid-uuid');
+    await expect(page.getByText('Job Unavailable').first()).toBeVisible();
+
+    await page.goto(`/jobs/${activeJobId}`);
+    await page.getByRole('button', { name: 'Manage', exact: true }).click();
+    const reassignDialog = page.getByRole('dialog');
+    await reassignDialog.getByRole('button', { name: 'Replace' }).click();
+    await reassignDialog
+      .getByLabel(/Replacement technician for Arjun Nair/i)
+      .selectOption({ label: `Vikram Patel (${vikramEmail})` });
+    await reassignDialog.getByRole('button', { name: 'Confirm Replace' }).click();
+    await expect(
+      reassignDialog.getByText('Technician reassigned atomically.'),
+    ).toBeVisible();
+    await reassignDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(
+      page.getByText('Assigned Vikram Patel (replacing Arjun Nair)'),
+    ).toBeVisible();
+
+    // Swap back to Arjun Nair so downstream technician checks keep original assignee
+    await page.getByRole('button', { name: 'Manage', exact: true }).click();
+    const restoreAssignDialog = page.getByRole('dialog');
+    await restoreAssignDialog.getByRole('button', { name: 'Replace' }).click();
+    await restoreAssignDialog
+      .getByLabel(/Replacement technician for Vikram Patel/i)
+      .selectOption({ label: `Arjun Nair (${arjunEmail})` });
+    await restoreAssignDialog
+      .getByRole('button', { name: 'Confirm Replace' })
+      .click();
+    await expect(
+      restoreAssignDialog.getByText('Technician reassigned atomically.'),
+    ).toBeVisible();
+    await restoreAssignDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(
+      page.getByText('Assigned Arjun Nair (replacing Vikram Patel)'),
+    ).toBeVisible();
 
     // Sign out dispatcher
     await page.setViewportSize({ width: 1440, height: 900 });

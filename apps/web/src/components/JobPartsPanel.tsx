@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { NoPartsIllustration } from '@/components/illustrations/DispatchVisuals';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
 import type {
   PaginatedPartUsagesResponse,
@@ -13,6 +14,39 @@ import type {
 } from '@/lib/types';
 
 const PAGE_SIZE = 25;
+const DECIMAL_10_2_CLIENT_PATTERN = /^\d{1,10}(?:\.\d{1,2})?$/;
+
+function validateDecimalQuantityString(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return 'Quantity is required.';
+  }
+  if (!DECIMAL_10_2_CLIENT_PATTERN.test(trimmed)) {
+    return 'Quantity must be a positive decimal with up to 2 fractional digits (e.g. 2 or 1.50).';
+  }
+  const [intPart, fracPart = ''] = trimmed.split('.');
+  const isAllZero =
+    /^0+$/.test(intPart) && (fracPart === '' || /^0+$/.test(fracPart));
+  if (isAllZero) {
+    return 'Quantity must be greater than 0.';
+  }
+  if (intPart.replace(/^0+/, '').length > 8) {
+    return 'Quantity cannot exceed 99999999.99.';
+  }
+  return null;
+}
+
+function comparePartsChronological(
+  a: PartUsageRecord,
+  b: PartUsageRecord,
+): number {
+  const timeDiff =
+    new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+  if (timeDiff !== 0) {
+    return timeDiff;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
 
 function extractErrorMessage(payload: unknown, fallback: string): string {
   if (payload && typeof payload === 'object' && 'message' in payload) {
@@ -27,12 +61,14 @@ export function JobPartsPanel({
   jobId,
   businessTimezone,
   canRecordParts,
+  refreshTrigger = 0,
   onPartRecorded,
   onTotalChange,
 }: {
   jobId: string;
   businessTimezone: string;
   canRecordParts: boolean;
+  refreshTrigger?: number;
   onPartRecorded: () => void;
   onTotalChange?: (total: number) => void;
 }) {
@@ -77,9 +113,15 @@ export function JobPartsPanel({
         }
 
         const data = payload as PaginatedPartUsagesResponse;
-        setParts((prev) =>
-          mode === 'replace' ? data.data : [...prev, ...data.data],
-        );
+        setParts((prev) => {
+          const combined =
+            mode === 'replace' ? data.data : [...prev, ...data.data];
+          const byId = new Map<string, PartUsageRecord>();
+          for (const item of combined) {
+            byId.set(item.id, item);
+          }
+          return Array.from(byId.values()).sort(comparePartsChronological);
+        });
         setTotal(data.meta.total);
         onTotalChange?.(data.meta.total);
         setPage(data.meta.page);
@@ -98,10 +140,13 @@ export function JobPartsPanel({
 
   useEffect(() => {
     void loadPage(1, 'replace');
-  }, [loadPage]);
+  }, [loadPage, refreshTrigger]);
 
   const handleRecordPart = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting || !canRecordParts) {
+      return;
+    }
     setSubmitError(null);
 
     const trimmedName = partName.trim();
@@ -110,14 +155,13 @@ export function JobPartsPanel({
       setSubmitError('Part name is required.');
       return;
     }
-    if (
-      !/^\d+(\.\d{1,2})?$/.test(trimmedQty) ||
-      Number(trimmedQty) < 0.01 ||
-      Number(trimmedQty) > 99999999.99
-    ) {
-      setSubmitError(
-        'Enter a valid quantity (up to 2 decimal places, minimum 0.01).',
-      );
+    if (trimmedName.length > 200) {
+      setSubmitError('Part name must be 200 characters or fewer.');
+      return;
+    }
+    const qtyError = validateDecimalQuantityString(trimmedQty);
+    if (qtyError) {
+      setSubmitError(qtyError);
       return;
     }
 
@@ -152,7 +196,7 @@ export function JobPartsPanel({
   };
 
   const hasOlder = page < totalPages;
-  const displayedParts = [...parts].reverse();
+  const displayedParts = parts;
 
   return (
     <section
@@ -204,7 +248,10 @@ export function JobPartsPanel({
 
       <div className="mt-4">
         {isInitialLoading ? (
-          <div className="h-24 animate-pulse rounded-xl border border-[#DCE6F5] bg-[#F5F8FD]" />
+          <div className="space-y-2.5" aria-busy="true">
+            <Skeleton className="h-12 w-full rounded-xl" />
+            <Skeleton className="h-12 w-full rounded-xl" />
+          </div>
         ) : loadError ? (
           <div
             role="alert"
@@ -223,8 +270,12 @@ export function JobPartsPanel({
         ) : displayedParts.length === 0 ? (
           <div className="flex flex-col items-center rounded-lg bg-[#F5F8FD] p-6 text-center">
             <NoPartsIllustration />
-            <p className="mt-2 text-xs font-semibold text-[#475569]">
-              No parts recorded on this job yet.
+            <p className="mt-2 text-xs font-semibold text-[#334155]">
+              No parts recorded yet.
+            </p>
+            <p className="mt-1 max-w-md text-xs text-[#64748B]">
+              At least one part used must be recorded before this job can be
+              marked Completed.
             </p>
           </div>
         ) : (

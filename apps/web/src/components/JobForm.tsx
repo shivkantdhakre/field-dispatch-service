@@ -1,9 +1,14 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, Info, Save } from 'lucide-react';
+import { Info, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  ConflictAlert,
+  extractConflictDetails,
+} from '@/components/ConflictAlert';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -12,16 +17,11 @@ import {
   buildIsoDateTimeInBusinessTz,
   extractDateAndTimeInBusinessTz,
 } from '@/lib/datetime';
-import type { JobPriority, JobRecord } from '@/lib/types';
-
-function extractErrorMessage(payload: unknown, fallback: string): string {
-  if (payload && typeof payload === 'object' && 'message' in payload) {
-    const raw = (payload as { message?: string | string[] }).message;
-    if (Array.isArray(raw)) return raw.join(', ');
-    if (typeof raw === 'string' && raw.trim()) return raw;
-  }
-  return fallback;
-}
+import type {
+  JobPriority,
+  JobRecord,
+  ScheduleConflictDetail,
+} from '@/lib/types';
 
 export function JobForm({
   mode,
@@ -64,7 +64,10 @@ export function JobForm({
   const [estimatedDurationMinutes, setEstimatedDurationMinutes] = useState(
     String(initialJob?.estimatedDurationMinutes ?? 60),
   );
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorData, setErrorData] = useState<{
+    message: string;
+    conflicts: ScheduleConflictDetail[];
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isCompletedEdit =
@@ -101,14 +104,18 @@ export function JobForm({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setErrorMessage(null);
+    if (isSubmitting) return;
+    setErrorData(null);
+
+    const setValidationError = (message: string) =>
+      setErrorData({ message, conflicts: [] });
 
     const trimmedCustomer = customerName.trim();
     const trimmedAddress = siteAddress.trim();
     const trimmedDescription = workDescription.trim();
 
     if (!trimmedCustomer || !trimmedAddress || !trimmedDescription) {
-      setErrorMessage(
+      setValidationError(
         'Customer name, site address, and work description are required.',
       );
       return;
@@ -119,7 +126,7 @@ export function JobForm({
 
     if (!isCompletedEdit) {
       if (!scheduledDate || !startTime) {
-        setErrorMessage('Scheduled date and start time are required.');
+        setValidationError('Scheduled date and start time are required.');
         return;
       }
 
@@ -130,7 +137,7 @@ export function JobForm({
           businessTimezone,
         );
       } catch (err) {
-        setErrorMessage(
+        setValidationError(
           err instanceof Error
             ? err.message
             : 'Invalid scheduled date or time.',
@@ -138,10 +145,15 @@ export function JobForm({
         return;
       }
 
-      durationNum = Number.parseInt(estimatedDurationMinutes, 10);
-      if (Number.isNaN(durationNum) || durationNum < 1 || durationNum > 1440) {
-        setErrorMessage(
-          'Estimated duration must be between 1 and 1440 minutes.',
+      durationNum = Number(estimatedDurationMinutes.trim());
+      if (
+        !estimatedDurationMinutes.trim() ||
+        !Number.isInteger(durationNum) ||
+        durationNum < 1 ||
+        durationNum > 1440
+      ) {
+        setValidationError(
+          'Estimated duration must be a whole integer between 1 and 1440 minutes.',
         );
         return;
       }
@@ -181,14 +193,15 @@ export function JobForm({
 
       const payload = (await response.json().catch(() => null)) as unknown;
       if (!response.ok) {
-        setErrorMessage(
-          extractErrorMessage(
-            payload,
-            mode === 'create'
+        const parsed = extractConflictDetails(payload);
+        setErrorData({
+          message:
+            parsed.message ||
+            (mode === 'create'
               ? 'Unable to create service job.'
-              : 'Unable to update service job.',
-          ),
-        );
+              : 'Unable to update service job.'),
+          conflicts: parsed.conflicts,
+        });
         return;
       }
 
@@ -200,7 +213,10 @@ export function JobForm({
       router.push(`/jobs/${saved.id}`);
       router.refresh();
     } catch {
-      setErrorMessage('Network error while saving service job.');
+      setErrorData({
+        message: 'Network error while saving service job.',
+        conflicts: [],
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -219,17 +235,18 @@ export function JobForm({
         </div>
       ) : null}
 
-      {errorMessage ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
-        >
-          <AlertCircle
-            className="mt-0.5 h-4 w-4 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{errorMessage}</span>
-        </div>
+      {errorData ? (
+        <ConflictAlert
+          title={
+            errorData.conflicts.length > 0
+              ? 'Scheduling Conflict'
+              : mode === 'create'
+                ? 'Unable to Create Job'
+                : 'Unable to Update Job'
+          }
+          errorData={errorData}
+          businessTimezone={businessTimezone}
+        />
       ) : null}
 
       <div className="space-y-4">
@@ -389,12 +406,20 @@ export function JobForm({
 
       <div className="flex flex-wrap justify-end gap-2.5 border-t border-[#E8EFFA] pt-5">
         <Button
+          asChild
           variant="outline"
           size="md"
-          disabled={isSubmitting}
-          onClick={() => router.back()}
+          className={
+            isSubmitting ? 'pointer-events-none opacity-50' : undefined
+          }
         >
-          Cancel
+          <Link
+            href={
+              mode === 'edit' && initialJob ? `/jobs/${initialJob.id}` : '/jobs'
+            }
+          >
+            Cancel
+          </Link>
         </Button>
         <Button
           type="submit"

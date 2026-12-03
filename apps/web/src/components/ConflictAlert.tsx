@@ -21,7 +21,7 @@ export function extractConflictDetails(
   const body = payload as ApiErrorBody;
   const message = Array.isArray(body.message)
     ? body.message.join(', ')
-    : body.message || 'The schedule or state changed cleanly before your save.';
+    : body.message || 'The schedule or job state changed before your save.';
 
   const conflicts = Array.isArray(body.conflicts)
     ? body.conflicts
@@ -104,7 +104,8 @@ export function ConflictAlert({
                       conflict.conflictingScheduledStartAt,
                       conflict.conflictingDurationMinutes,
                       businessTimezone,
-                    )}
+                    )}{' '}
+                    ({conflict.conflictingDurationMinutes} min)
                   </p>
                 </li>
               ))}

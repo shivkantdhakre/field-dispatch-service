@@ -92,7 +92,7 @@ export default async function NewJobPage({
                   <strong className="font-semibold text-[#0B1D3A]">
                     Business timezone lock:
                   </strong>{' '}
-                  Dates and start times normalize cleanly to{' '}
+                  Dates and start times normalize directly to{' '}
                   <span className="font-mono font-semibold text-[#0B1D3A]">
                     {businessTimezone}
                   </span>
@@ -108,7 +108,8 @@ export default async function NewJobPage({
                   <strong className="font-semibold text-[#0B1D3A]">
                     Duration bounds:
                   </strong>{' '}
-                  Accepted work duration ranges from 1 to 1,440 minutes cleanly.
+                  Accepted work duration ranges from 1 to 1,440 minutes per work
+                  order.
                 </span>
               </li>
               <li className="flex items-start gap-2.5">

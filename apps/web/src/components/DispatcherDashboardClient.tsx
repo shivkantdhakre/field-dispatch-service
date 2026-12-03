@@ -212,6 +212,7 @@ export function DispatcherDashboardClient({
 
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [focusedBucketDate, setFocusedBucketDate] = useState<string | null>(
     null,
   );
@@ -221,6 +222,7 @@ export function DispatcherDashboardClient({
 
   const loadBoardQueues = useCallback(async (boardDate: string) => {
     setIsLoadingBoard(true);
+    setBoardError(null);
     try {
       const unassignedParams = new URLSearchParams({
         page: '1',
@@ -256,14 +258,18 @@ export function DispatcherDashboardClient({
           (await unassignedRes.json()) as PaginatedJobsResponse;
         setUnassignedJobs(body.data);
         setUnassignedTotal(body.meta.total);
+      } else {
+        setBoardError('Unable to refresh unassigned queue.');
       }
 
       if (scheduledRes.ok) {
         const body = (await scheduledRes.json()) as PaginatedJobsResponse;
         setBoardJobs(body.data);
+      } else {
+        setBoardError('Unable to refresh scheduled board assignments.');
       }
     } catch {
-      // Summary error surface handles full connectivity outages cleanly
+      setBoardError('Network error while syncing dispatch board queues.');
     } finally {
       setIsLoadingBoard(false);
     }
@@ -498,6 +504,43 @@ export function DispatcherDashboardClient({
           </Tooltip>
         </div>
       </div>
+
+      {errorMessage ? (
+        <Alert
+          variant="destructive"
+          className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between [&>svg]:static"
+        >
+          <div className="flex items-center gap-2 text-sm font-medium text-[#991B1B]">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{errorMessage}</span>
+          </div>
+          <Button
+            variant="dangerOutline"
+            size="xs"
+            onClick={() => void loadSummary()}
+            className="shrink-0 bg-white"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            <span>Retry</span>
+          </Button>
+        </Alert>
+      ) : null}
+
+      {boardError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FDE047] bg-[#FEF9C3] px-4 py-2.5 text-xs font-medium text-[#854D0E]"
+        >
+          <span>{boardError}</span>
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={() => void loadBoardQueues(selectedBoardDate)}
+          >
+            Retry board sync
+          </Button>
+        </div>
+      ) : null}
 
       {/* Urgent Running-Late Escalation Banner */}
       {lateCount > 0 ? (
@@ -923,13 +966,18 @@ export function DispatcherDashboardClient({
                                           >
                                             {job.customerName}
                                           </Link>
-                                          <button
-                                            type="button"
-                                            onClick={() => setActiveAssignJob(job)}
-                                            className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8] hover:bg-white"
-                                          >
-                                            Reassign
-                                          </button>
+                                          {job.status !== 'COMPLETED' &&
+                                          job.archivedAt === null ? (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setActiveAssignJob(job)
+                                              }
+                                              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-[#1D4ED8] hover:bg-white focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:outline-none"
+                                            >
+                                              Reassign
+                                            </button>
+                                          ) : null}
                                         </div>
                                         <p className="mt-0.5 line-clamp-1 text-[11px] text-[#475569]">
                                           {job.description}
@@ -990,11 +1038,12 @@ export function DispatcherDashboardClient({
               </div>
             ) : (
               <div className="divide-y divide-[#E8EFFA]">
-                {summary.technicianWorkload.map((tech, idx) => {
+                {summary.technicianWorkload.map((tech) => {
                   const pct = Math.round(
                     (tech.activeJobCount / maxTechJobs) * 100,
                   );
-                  const isTopLoad = idx === 0 && tech.activeJobCount > 0;
+                  const isTopLoad =
+                    maxTechJobs > 0 && tech.activeJobCount === maxTechJobs;
                   const visual = getTechnicianProfileVisual(tech.name);
 
                   return (
@@ -1228,7 +1277,7 @@ export function DispatcherDashboardClient({
                     onClick={() => setFocusedBucketDate(bucket.date)}
                     onMouseEnter={() => setFocusedBucketDate(bucket.date)}
                     className={cn(
-                      'group flex flex-col items-center rounded-xl px-1 py-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-[#1D4ED8]',
+                      'group flex flex-col items-center rounded-xl px-1 py-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:outline-none',
                       isSelected ? 'bg-[#EFF6FF]/70' : 'hover:bg-[#F5F8FD]',
                     )}
                   >
