@@ -6,9 +6,10 @@ Retained and expanded as the foundational UI primitive layer inside `apps/web/sr
 - Styled `button.tsx` (`primary`, `butter`, `hero`, `outline`, `destructive`), `badge.tsx` (`sky`, `butter`, `primary`, `success`, `warning`, `danger`), `card.tsx`, `input.tsx`, `select.tsx`, `dialog.tsx`, `alert-dialog.tsx`, `sheet.tsx`, `dropdown-menu.tsx`, `popover.tsx`, `tooltip.tsx`, `command.tsx`, `table.tsx`, `progress.tsx`, and `tabs.tsx` directly on the cobalt/sky/butter/cream palette.
 
 ## 2. 21st.dev Adapted Patterns
-- **`RadialGauge` (`apps/web/src/components/ui/radial-gauge.tsx`)**: SVG circular telemetry gauges integrated into `Today's Overview` inside `DispatcherDashboardClient.tsx` respecting `useReducedMotion()`.
-- **KPI Divided Telemetry Strip**: Multi-column divided KPI strip inside `DispatcherDashboardClient.tsx` combining tinted icon pills and tabular numbers.
+- **`RadialGauge` (`apps/web/src/components/ui/radial-gauge.tsx`)**: SVG circular telemetry gauges actively integrated into `Today's Overview` inside `DispatcherDashboardClient.tsx`, respecting `useReducedMotion()`.
+- **KPI Divided Telemetry Strip**: Multi-column divided KPI strip inside `DispatcherDashboardClient.tsx` combining tinted icon pills and tabular `SlidingNumber` counters.
 
-## 3. Motion (`motion/react`), Magic UI, Motion Primitives & Evaluated Heavy Libraries
-- **Adopted**: Targeted micro-motion components (`SlidingNumber`, `AnimatedBackground`, `AnimatedBeam`, `DotPattern`, `SpotlightCard`) configured under root `<MotionConfig reducedMotion="user">` (`apps/web/src/components/Providers.tsx`) and `prefers-reduced-motion` CSS rules in `globals.css`.
-- **Evaluated & Rejected**: Three.js / React Three Fiber / Spline / GSAP / Lottie / Rive were intentionally omitted because crisp SVG status rings, hardware-light motion transforms, and commercial photography achieve fast LCP (`0` runtime WebGL overhead) and immediate clarity for field-service operations.
+## 3. GSAP Choreography, Lenis & Motion (`motion/react`)
+- **Adopted (Landing Motion Stack in `LandingMotionOrchestrator.tsx`)**: `gsap`, `ScrollTrigger`, `SplitText`, `@gsap/react` (`useGSAP`), and `lenis` synchronized to `gsap.ticker` for coordinated page-load choreography, overflow-hidden masked word reveals (`yPercent: 110 -> 0`), staggered 5-card fan entrances, subtle idle card float & fine-pointer cursor parallax, differentiated ambient cloud drift, and scrubbed/once `ScrollTrigger` transitions, all wrapped in `gsap.matchMedia('(prefers-reduced-motion: no-preference)')`.
+- **Adopted (Spring & Micro-Motion Components)**: `AnimatedBeam`, `AnimatedBackground` (used in `LandingInteractiveStage` Step 02 toggle & `BreakUiHarnessClient`), `SlidingNumber`, `DotPattern`, and `motion/react` spring press/hover feedback in `LandingNavbar` & `LandingDiscoveryBar` under root `<MotionConfig reducedMotion="user">` (`apps/web/src/components/Providers.tsx`).
+- **Evaluated & Omitted**: Three.js / React Three Fiber / Spline / Lottie / Rive remain omitted to keep initial LCP fast (`0` runtime WebGL overhead) while preserving crisp SVG rings, GSAP GPU transforms, and photography.

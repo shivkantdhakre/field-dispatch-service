@@ -17,13 +17,14 @@ The redesign unifies the **primary visual reference landing page** (royal cobalt
 | Secondary Ink | `#475569` / `#64748B` | Captions, metadata labels, helper copy |
 
 ## 2. Typography
-Loaded locally via `@fontsource/barlow-condensed`, `@fontsource-variable/onest`, and `@fontsource-variable/jetbrains-mono` in `apps/web/src/app/layout.tsx`:
-- **Display (`--font-display`)**: `Barlow Condensed` (weights 600, 700, 800) for landing headlines, dashboard headers, and KPI counts.
+Loaded locally via `@fontsource-variable/oswald`, `@fontsource/barlow-condensed`, `@fontsource-variable/onest`, and `@fontsource-variable/jetbrains-mono` in `apps/web/src/app/layout.tsx`:
+- **Hero Display (`--font-hero`)**: `Oswald Variable` (weight 600, fluid `clamp(2.3rem–5.8rem)`) for the landing hero headline matching the condensed reference composition.
+- **Display (`--font-display`)**: `Barlow Condensed` (weights 600, 700, 800) for section headings, dashboard headers, and KPI counts.
 - **Body (`--font-sans`)**: `Onest Variable` (weights 100–900) for readable operational UI controls and descriptions.
 - **Monospace (`--font-mono`)**: `JetBrains Mono Variable` (weights 100–800) with `.tabular-nums` for short job IDs, timestamps, durations, part quantities, and schedule versions.
 
 ## 3. Product Surfaces
-- **Landing (`/`)**: Cobalt-to-sky hero gradient (`.fsd-hero-sky`), top navigation with geometric `BrandMark`, interactive service-discipline & workspace selector bar (`LandingDiscoveryBar`), fanned 5-card hero horizon, asymmetric `"Services dispatched daily"` grid, `"Dispatch in 3 steps"` with live Step 02 overlap conflict check (`LandingInteractiveStage`), `"Built for zero missed handoffs"`, scalloped butter-yellow capability chip strip, circular sky-blue active technician roster, high-contrast cobalt CTA banner (`.fsd-panel-cobalt`), and midnight-navy footer.
+- **Landing (`/`)**: Saturated azure-to-sky hero gradient (`.fsd-hero-sky`) locked cleanly into a `100svh` first viewport with sticky-on-scroll `LandingNavbar`, symmetrical laurel trust indicator, `Oswald` condensed headline revealed via GSAP `SplitText`, two-slot bordered white discovery bar (`LandingHeroDiscoveryControl`), 3-layer cumulus cloud depth (`sky-clouds.webp`), fanned 5-card hero technician collage anchored behind the smooth curved white bottom transition, GSAP + `ScrollTrigger` + `Lenis` motion choreography, asymmetric `"Services dispatched daily"` grid, `"Dispatch in 3 steps"` with live Step 02 overlap conflict check (`LandingInteractiveStage`), `"Built for zero missed handoffs"`, scalloped butter-yellow capability chip strip, circular sky-blue active technician roster, high-contrast cobalt CTA banner (`.fsd-panel-cobalt`), and midnight-navy footer.
 - **Authentication (`/login`)**: Crisp warm-cream backdrop hosting a dual-panel auth card with `.fsd-panel-cobalt` context rail and validated email/password sign-in form.
 - **App Shell (`AppShell.tsx`)**: Fixed light sidebar (`#FFFFFF`, `#DCE6F5` border), active sky/cobalt pill, live late-alert badge (`alerts-nav-badge`), mobile `Sheet` drawer, `⌘K` Command Palette, and `Avatar`-enabled account dropdown.
 - **Dispatcher Dashboard (`DispatcherDashboardClient.tsx`)**:

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-02T19:05:00.000Z",
+  "generatedAt": "2026-12-03T10:40:00.000Z",
   "title": "Design System: Field Service Dispatch",
   "extensions": {
     "colorMeta": {
@@ -44,7 +44,7 @@
     "typographyMeta": {
       "hero": {
         "displayName": "Hero",
-        "purpose": "Landing page hero headline in Barlow Condensed 800 (5.25rem)."
+        "purpose": "Landing page hero headline in Oswald Variable 600 (clamp 2.3rem–5.8rem)."
       },
       "display": {
         "displayName": "Display",

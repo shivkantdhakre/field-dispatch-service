@@ -22,9 +22,29 @@ colors:
   crimson-alert: "#B91C1C"
 typography:
   hero:
-    fontFamily: "Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "5.25rem"
-    fontWeight: 800
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "5.8rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-mobile:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "2.85rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-compact:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "2.3rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-compact-max:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "3.6rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-laptop:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "4.85rem"
+    fontWeight: 600
     lineHeight: 0.94
   display:
     fontFamily: "Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
@@ -46,6 +66,16 @@ typography:
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.55
+  hero-subtitle:
+    fontFamily: "Onest Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.45
+  hero-subtitle-compact:
+    fontFamily: "Onest Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.8125rem"
+    fontWeight: 400
+    lineHeight: 1.38
   label:
     fontFamily: "JetBrains Mono Variable, ui-monospace, monospace"
     fontSize: "0.75rem"
@@ -127,11 +157,13 @@ Royal cobalt commits sit over warm cream canvases (`#FAF8F2`), white cards (`#FF
 
 ## Typography
 
+**Hero Display Font:** `Oswald Variable` (local 200–700, hero weight 600)
 **Display Font:** `Barlow Condensed` (local 600, 700, 800)
 **Body Font:** `Onest Variable` (local 100–900)
 **Label/Mono Font:** `JetBrains Mono Variable` (local 100–800)
 
-- **Hero & Display:** `800`, `2.25rem`–`5.25rem` for hero and section titles.
+- **Hero:** `600`, `clamp(2.3rem–5.8rem)` for landing hero headline (`Oswald Variable`).
+- **Display:** `800`, `2.25rem`–`3rem` for section and dashboard titles.
 - **Headline & Title:** `700`–`800`, `1.125rem`–`1.875rem` for headers and modals.
 - **Body & Mono:** `400`–`600`, `11px`–`0.875rem` (`55–75ch`) for forms, notes, and `.tabular-nums` IDs.
 

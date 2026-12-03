@@ -22,9 +22,29 @@ colors:
   crimson-alert: "#B91C1C"
 typography:
   hero:
-    fontFamily: "Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "5.25rem"
-    fontWeight: 800
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "5.8rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-mobile:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "2.85rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-compact:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "2.3rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-compact-max:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "3.6rem"
+    fontWeight: 600
+    lineHeight: 0.94
+  hero-laptop:
+    fontFamily: "Oswald Variable, Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "4.85rem"
+    fontWeight: 600
     lineHeight: 0.94
   display:
     fontFamily: "Barlow Condensed, ui-sans-serif, system-ui, sans-serif"
@@ -46,6 +66,16 @@ typography:
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.55
+  hero-subtitle:
+    fontFamily: "Onest Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.45
+  hero-subtitle-compact:
+    fontFamily: "Onest Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.8125rem"
+    fontWeight: 400
+    lineHeight: 1.38
   label:
     fontFamily: "JetBrains Mono Variable, ui-monospace, monospace"
     fontSize: "0.75rem"
@@ -105,7 +135,7 @@ components:
 <!-- impeccable:design-map -->
 Name: Field Service Dispatch
 Colors: primary: cobalt-primary #1D4ED8; secondary: sky-mist #E0F2FE; tertiary: butter-glow #FDE047; neutral: cream-canvas #FAF8F2; primary: cobalt-hover #1740B8; neutral: midnight-ink #0B1D3A
-Fonts: Barlow Condensed (hero, display, headline); Onest Variable (title, body); JetBrains Mono Variable (label, micro)
+Fonts: Oswald Variable (hero); Barlow Condensed (display, headline); Onest Variable (title, body, hero-subtitle); JetBrains Mono Variable (label, micro)
 Spacing: xs 0.5rem, sm 0.75rem, md 1rem, lg 1.5rem, xl 2.5rem
 Radius: sm 0.5rem, md 0.75rem, lg 1rem, xl 1.5rem, pill 9999px
 North Star: "Daylight Dispatch Clarity"
