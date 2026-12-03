@@ -4,6 +4,7 @@
 @theme inline {
   --font-sans: var(--font-onest), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-display: var(--font-barlow-condensed), var(--font-onest), ui-sans-serif, system-ui, sans-serif;
+  --font-hero: var(--font-oswald), var(--font-barlow-condensed), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-background: var(--background);
@@ -117,6 +118,15 @@ html {
   scroll-padding-top: 5.5rem;
 }
 
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
 @media (pointer: fine) {
   html {
     overscroll-behavior: none;
@@ -141,16 +151,136 @@ html {
   border-radius: 0.75rem;
 }
 
-/* Reference blue-to-sky hero backdrop */
+/* Reference blue-to-sky hero backdrop matched to luminous azure zenith and sunlit horizon */
 .fsd-hero-sky {
   background: linear-gradient(
     180deg,
-    #164ED8 0%,
-    #1F66EE 30%,
-    #52A7FA 62%,
-    #9DD5FC 86%,
-    #D6EEFE 100%
+    #0C55E2 0%,
+    #196CF2 24%,
+    #3B94FA 52%,
+    #74BEFD 79%,
+    #A8DAFE 100%
   );
+}
+
+/* Responsive hero viewport system: holds navbar, copy, search bar, 5-card collage & bottom curve cleanly */
+.fsd-hero-stage {
+  --navbar-height: clamp(56px, 7.2svh, 72px);
+  --hero-curve-h: clamp(32px, 5.8svh, 58px);
+  --hero-card-center-w: 112px;
+  --hero-card-mid-w: 92px;
+  --hero-card-edge-w: 76px;
+  min-height: 100svh;
+  padding-top: var(--navbar-height);
+}
+
+@media (min-width: 640px) {
+  .fsd-hero-stage {
+    --hero-card-center-w: clamp(148px, min(20.6vw, 34svh), 296px);
+    --hero-card-mid-w: clamp(122px, min(17vw, 28svh), 244px);
+    --hero-card-edge-w: clamp(98px, min(13.8vw, 22.8svh), 198px);
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1023px) and (min-height: 820px) {
+  .fsd-hero-stage {
+    --hero-card-center-w: clamp(168px, 27vw, 240px);
+    --hero-card-mid-w: clamp(138px, 22vw, 198px);
+    --hero-card-edge-w: clamp(112px, 18vw, 162px);
+  }
+
+  .fsd-hero-title {
+    font-size: clamp(2.85rem, 8.2vw, 4.85rem);
+  }
+}
+
+@media (min-width: 640px) and (min-height: 540px) {
+  .fsd-hero-stage {
+    height: 100svh;
+  }
+}
+
+.fsd-hero-title {
+  font-family: var(--font-hero);
+  font-size: clamp(2.85rem, min(6.5vw, 9.8svh), 5.8rem);
+  font-weight: 600;
+  line-height: 0.94;
+  letter-spacing: -0.015em;
+}
+
+.fsd-hero-subtitle {
+  font-size: clamp(0.84rem, min(1.5vw, 1.85svh), 1rem);
+  line-height: 1.45;
+}
+
+/* Short-height laptops & 125%-150% OS scaling adjustments */
+@media (max-height: 800px) and (min-width: 640px) {
+  .fsd-hero-stage {
+    --navbar-height: clamp(52px, 7svh, 62px);
+    --hero-curve-h: clamp(28px, 5.2svh, 46px);
+    --hero-card-center-w: clamp(144px, min(19.8vw, 33svh), 268px);
+    --hero-card-mid-w: clamp(118px, min(16.4vw, 27.2svh), 220px);
+    --hero-card-edge-w: clamp(96px, min(13.2vw, 22svh), 178px);
+  }
+
+  .fsd-hero-title {
+    font-size: clamp(2.85rem, min(6vw, 9svh), 4.85rem);
+  }
+}
+
+@media (max-height: 670px) and (min-width: 640px) {
+  .fsd-hero-stage {
+    --navbar-height: 52px;
+    --hero-curve-h: 26px;
+    --hero-card-center-w: clamp(128px, min(19vw, 31.5svh), 222px);
+    --hero-card-mid-w: clamp(106px, min(15.6vw, 26svh), 184px);
+    --hero-card-edge-w: clamp(86px, min(12.6vw, 21svh), 150px);
+  }
+
+  .fsd-hero-title {
+    font-size: clamp(2.3rem, 8.2svh, 3.6rem);
+  }
+
+  .fsd-hero-subtitle {
+    font-size: 0.8125rem;
+    line-height: 1.38;
+  }
+}
+
+/* Subtle fine-pointer nav underline draw */
+.fsd-nav-link {
+  position: relative;
+}
+
+.fsd-nav-link::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  left: 0;
+  height: 1.5px;
+  background-color: rgba(255, 255, 255, 0.9);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 200ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fsd-nav-link:hover::after,
+  .fsd-nav-link:focus-visible::after {
+    transform: scaleX(1);
+  }
+}
+
+/* Technician fan card fine-pointer hover lift */
+.fsd-hero-card-surface {
+  transition: transform 240ms var(--ease-out), box-shadow 240ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fsd-hero-card-surface:hover {
+    transform: translateY(-6px);
+  }
 }
 
 /* White canvas with subtle bottom-left butter glow for Services Showcase */
@@ -258,12 +388,15 @@ html {
   }
 
   .fsd-interactive-btn,
-  .fsd-photo-frame img {
+  .fsd-photo-frame img,
+  .fsd-nav-link::after,
+  .fsd-hero-card-surface {
     transition-duration: 1ms;
   }
 
   .fsd-interactive-btn:active:not(:disabled),
-  .fsd-photo-frame:hover img {
+  .fsd-photo-frame:hover img,
+  .fsd-hero-card-surface:hover {
     transform: none;
   }
 

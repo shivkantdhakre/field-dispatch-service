@@ -8,14 +8,16 @@ import {
   ArrowRight,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
-  Navigation,
+  MapPin,
   Search,
-  ShieldCheck,
   Wrench,
 } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { AnimatedBackground } from '@/components/motion/animated-background';
 import { AnimatedBeam } from '@/components/motion/animated-beam';
 import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
 import { cn } from '@/lib/utils';
@@ -77,28 +79,28 @@ export const LANDING_SERVICE_ITEMS: readonly LandingServiceItem[] = [
 const WORKFLOW_DESTINATIONS = [
   {
     id: 'dispatcher',
-    label: 'Dispatcher Board · Live Queue',
+    label: 'Dispatcher · Live Queue',
     targetHref: '/dashboard',
     sectionId: 'how-it-works',
     hint: 'KPI overview, unassigned backlog, and daily technician timeline',
   },
   {
     id: 'schedule',
-    label: 'Jobs Directory · Filter & Assign',
+    label: 'Jobs · Filter & Assign',
     targetHref: '/jobs',
     sectionId: 'services',
     hint: 'Search across work orders, filter statuses, and resolve overlaps',
   },
   {
     id: 'technician',
-    label: 'Field Workspace · My Jobs',
+    label: 'Field · My Jobs',
     targetHref: '/my-jobs',
     sectionId: 'capabilities',
     hint: 'Focused active visits, lifecycle actions, parts, and notes',
   },
   {
     id: 'alerts',
-    label: 'Exception Monitor · Late Alerts',
+    label: 'Alerts · Late Monitor',
     targetHref: '/alerts',
     sectionId: 'capabilities',
     hint: 'Real-time overdue checks keyed cleanly to schedule versions',
@@ -156,6 +158,8 @@ export function LandingDiscoveryBar({
 }: LandingDiscoveryBarProps) {
   const [workflowId, setWorkflowId] =
     React.useState<(typeof WORKFLOW_DESTINATIONS)[number]['id']>('dispatcher');
+  const shouldReduceMotion = useReducedMotion();
+  const hintId = React.useId();
 
   const activeWorkflow =
     WORKFLOW_DESTINATIONS.find((item) => item.id === workflowId) ??
@@ -164,17 +168,18 @@ export function LandingDiscoveryBar({
   const handleGuestExplore = () => {
     const targetId =
       selectedService !== 'all' ? 'services' : activeWorkflow.sectionId;
-    document
-      .getElementById(targetId)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById(targetId)?.scrollIntoView({
+      behavior: shouldReduceMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl">
-      <div className="flex flex-col gap-2 rounded-2xl border border-white/85 bg-white p-2 shadow-[0_24px_48px_-14px_rgba(11,29,58,0.28)] sm:flex-row sm:items-center sm:gap-0">
-        <label className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 sm:py-1.5">
+    <div data-hero-search className="mx-auto w-full max-w-[700px] lg:max-w-[740px]">
+      <div className="flex flex-col gap-1.5 rounded-[16px] border border-white/90 bg-white p-1.5 shadow-[0_22px_50px_-12px_rgba(11,29,58,0.28)] sm:flex-row sm:items-stretch sm:gap-1.5">
+        <label className="group relative flex h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[11px] border border-[#E2E8F0] bg-white px-3.5 transition-[border-color,box-shadow] duration-150 hover:border-[#B6C8E2] focus-within:border-[#1D4ED8] focus-within:ring-2 focus-within:ring-[#1D4ED8]/20 sm:h-12">
           <Search
-            className="h-4 w-4 shrink-0 text-[#1D4ED8]"
+            className="h-4 w-4 shrink-0 text-[#475569] transition-colors group-focus-within:text-[#1D4ED8]"
             aria-hidden="true"
           />
           <span className="sr-only">Filter service discipline</span>
@@ -186,10 +191,13 @@ export function LandingDiscoveryBar({
               onSelectService(next);
               const target = document.getElementById('services');
               if (target && next !== 'all') {
-                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                target.scrollIntoView({
+                  behavior: shouldReduceMotion ? 'auto' : 'smooth',
+                  block: 'start',
+                });
               }
             }}
-            className="w-full min-w-0 cursor-pointer bg-transparent text-sm font-medium text-[#0B1D3A] outline-none"
+            className="w-full min-w-0 cursor-pointer appearance-none bg-transparent pr-5 text-[13.5px] font-medium text-[#0B1D3A] focus:outline-none sm:text-sm"
           >
             <option value="all">All field disciplines (5)</option>
             {LANDING_SERVICE_ITEMS.map((item) => (
@@ -198,28 +206,28 @@ export function LandingDiscoveryBar({
               </option>
             ))}
           </select>
+          <ChevronDown
+            className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[#64748B]"
+            aria-hidden="true"
+          />
         </label>
 
-        <div
-          className="hidden h-7 w-px shrink-0 bg-[#DCE6F5] sm:block"
-          aria-hidden="true"
-        />
-
-        <label className="flex min-w-0 flex-1 items-center gap-2.5 border-t border-[#DCE6F5] px-3 py-2 sm:border-t-0 sm:py-1.5">
-          <Navigation
-            className="h-4 w-4 shrink-0 text-[#475569]"
+        <label className="group relative flex h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[11px] border border-[#E2E8F0] bg-white px-3.5 transition-[border-color,box-shadow] duration-150 hover:border-[#B6C8E2] focus-within:border-[#1D4ED8] focus-within:ring-2 focus-within:ring-[#1D4ED8]/20 sm:h-12">
+          <MapPin
+            className="h-4 w-4 shrink-0 text-[#475569] transition-colors group-focus-within:text-[#1D4ED8]"
             aria-hidden="true"
           />
           <span className="sr-only">Choose operational workspace</span>
           <select
             aria-label="Choose operational workspace"
+            aria-describedby={hintId}
             value={workflowId}
             onChange={(event) =>
               setWorkflowId(
                 event.target.value as (typeof WORKFLOW_DESTINATIONS)[number]['id'],
               )
             }
-            className="w-full min-w-0 cursor-pointer bg-transparent text-sm font-medium text-[#0B1D3A] outline-none"
+            className="w-full min-w-0 cursor-pointer appearance-none bg-transparent pr-5 text-[13.5px] font-medium text-[#0B1D3A] focus:outline-none sm:text-sm"
           >
             {WORKFLOW_DESTINATIONS.map((wf) => (
               <option key={wf.id} value={wf.id}>
@@ -227,36 +235,43 @@ export function LandingDiscoveryBar({
               </option>
             ))}
           </select>
+          <ChevronDown
+            className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[#64748B]"
+            aria-hidden="true"
+          />
         </label>
 
-        {isSignedIn ? (
-          <Button
-            asChild
-            variant="primary"
-            size="lg"
-            className="w-full shrink-0 rounded-xl px-5 sm:w-auto"
-          >
-            <Link href={activeWorkflow.targetHref}>
-              Open Workspace
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="primary"
-            size="lg"
-            onClick={handleGuestExplore}
-            className="w-full shrink-0 rounded-xl px-5 sm:w-auto"
-          >
-            Inspect Workflow
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        )}
+        <motion.div
+          whileHover={shouldReduceMotion ? undefined : { y: -0.5 }}
+          whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}
+          transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+          className="shrink-0"
+        >
+          {isSignedIn ? (
+            <Button
+              asChild
+              variant="primary"
+              size="lg"
+              className="h-11 w-full rounded-[11px] bg-[#145AE6] px-6 text-sm font-semibold text-white shadow-none hover:bg-[#1049BF] sm:h-12 sm:w-auto"
+            >
+              <Link href={activeWorkflow.targetHref}>Open Workspace</Link>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              onClick={handleGuestExplore}
+              className="h-11 w-full rounded-[11px] bg-[#145AE6] px-6 text-sm font-semibold text-white shadow-none hover:bg-[#1049BF] sm:h-12 sm:w-auto"
+            >
+              Inspect Workflow
+            </Button>
+          )}
+        </motion.div>
       </div>
-      <p className="mt-2.5 text-center text-xs font-medium text-[#EFF6FF]">
+      <span id={hintId} className="sr-only">
         {activeWorkflow.hint}
-      </p>
+      </span>
     </div>
   );
 }
@@ -299,30 +314,37 @@ export function LandingInteractiveStage() {
           aria-label="Preview overlap resolution"
           className="inline-flex rounded-lg border border-[#DCE6F5] bg-white p-0.5 shadow-xs"
         >
-          <button
-            type="button"
-            onClick={() => setCandidate('arjun')}
-            className={cn(
-              'whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
-              candidate === 'arjun'
-                ? 'bg-rose-600 text-white'
-                : 'text-[#475569] hover:text-[#0B1D3A]',
-            )}
+          <AnimatedBackground
+            activeId={candidate}
+            className={isConflict ? 'bg-rose-600' : 'bg-[#1D4ED8]'}
           >
-            Arjun (Busy)
-          </button>
-          <button
-            type="button"
-            onClick={() => setCandidate('priya')}
-            className={cn(
-              'whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
-              candidate === 'priya'
-                ? 'bg-[#1D4ED8] text-white'
-                : 'text-[#475569] hover:text-[#0B1D3A]',
-            )}
-          >
-            Priya (Open)
-          </button>
+            <button
+              type="button"
+              data-id="arjun"
+              onClick={() => setCandidate('arjun')}
+              className={cn(
+                'cursor-pointer whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
+                candidate === 'arjun'
+                  ? 'text-white'
+                  : 'text-[#475569] hover:text-[#0B1D3A]',
+              )}
+            >
+              Arjun (Busy)
+            </button>
+            <button
+              type="button"
+              data-id="priya"
+              onClick={() => setCandidate('priya')}
+              className={cn(
+                'cursor-pointer whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
+                candidate === 'priya'
+                  ? 'text-white'
+                  : 'text-[#475569] hover:text-[#0B1D3A]',
+              )}
+            >
+              Priya (Open)
+            </button>
+          </AnimatedBackground>
         </div>
       </div>
 
@@ -418,12 +440,24 @@ const SERVICE_CATEGORY_CHIPS = [
  * Interactive discovery bar + asymmetrical Services bento showcase matching
  * the visual reference's sunlit card crop rhythm and warm bottom-left glow.
  */
+export function LandingHeroDiscoveryControl({
+  isSignedIn,
+}: LandingInteractiveSectionsProps) {
+  const { selectedService, setSelectedService } =
+    React.useContext(LandingFilterContext);
+
+  return (
+    <LandingDiscoveryBar
+      selectedService={selectedService}
+      onSelectService={setSelectedService}
+      isSignedIn={isSignedIn}
+    />
+  );
+}
+
 export function LandingServicesInteractiveShell({
   isSignedIn,
-  children,
-}: LandingInteractiveSectionsProps & {
-  children?: React.ReactNode;
-}) {
+}: LandingInteractiveSectionsProps) {
   const { selectedService, setSelectedService } =
     React.useContext(LandingFilterContext);
 
@@ -431,161 +465,162 @@ export function LandingServicesInteractiveShell({
     selectedService === 'all' || selectedService === key;
 
   return (
-    <>
-      <div className="relative z-10 mt-7">
-        <LandingDiscoveryBar
-          selectedService={selectedService}
-          onSelectService={setSelectedService}
-          isSignedIn={isSignedIn}
-        />
-      </div>
-
-      {children}
-
-      {/* Section 2: Rounded White Card — Services dispatched daily */}
-      <section
-        id="services"
-        className="fsd-services-warm relative z-20 -mt-12 rounded-t-[2.25rem] px-4 pb-16 pt-14 sm:-mt-16 sm:rounded-t-[3rem] sm:px-8 sm:pt-16"
-      >
-        <div className="mx-auto max-w-6xl">
-          <div className="text-center">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#FEF08A] text-[#0B1D3A]">
-              <Wrench className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <h2 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl">
-              Services dispatched daily
-            </h2>
-            <p className="mx-auto mt-2 max-w-xl text-sm text-[#475569] sm:text-base">
-              Five field disciplines managed from one overlap-checked board.
-            </p>
-            {selectedService !== 'all' ? (
-              <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-[#DCE6F5] bg-[#F5F8FD] px-3 py-1 text-xs font-semibold text-[#1D4ED8]">
-                <span>
-                  Highlighting:{' '}
-                  {
-                    LANDING_SERVICE_ITEMS.find((s) => s.key === selectedService)
-                      ?.label
-                  }
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedService('all')}
-                  className="underline hover:text-[#0B1D3A]"
-                >
-                  Show all
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          {/* Asymmetric Bento Grid matching the visual reference */}
-          <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-12">
-            {LANDING_SERVICE_ITEMS.slice(0, 2).map((service) => (
-              <button
-                key={service.key}
-                type="button"
-                onClick={() =>
-                  setSelectedService((prev) =>
-                    prev === service.key ? 'all' : service.key,
-                  )
+    <section
+      id="services"
+      className="fsd-services-warm relative z-20 scroll-mt-20 px-4 pb-16 pt-12 sm:px-8 sm:pt-14"
+    >
+      <div className="mx-auto max-w-6xl">
+        <div className="text-center">
+          <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#FEF08A] text-[#0B1D3A]">
+            <Wrench className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <h2
+            data-reveal-heading
+            className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl"
+          >
+            Services dispatched daily
+          </h2>
+          <p className="mx-auto mt-2 max-w-xl text-sm text-[#475569] sm:text-base">
+            Five field disciplines managed from one overlap-checked board.
+          </p>
+          {selectedService !== 'all' ? (
+            <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-[#DCE6F5] bg-[#F5F8FD] px-3 py-1 text-xs font-semibold text-[#1D4ED8]">
+              <span>
+                Highlighting:{' '}
+                {
+                  LANDING_SERVICE_ITEMS.find((s) => s.key === selectedService)
+                    ?.label
                 }
-                className={cn(
-                  'fsd-photo-frame group relative overflow-hidden rounded-3xl bg-[#F5F8FD] text-left shadow-sm transition-[transform,opacity,box-shadow] duration-200 md:col-span-3',
-                  selectedService === service.key
-                    ? 'ring-2 ring-[#1D4ED8] ring-offset-2 ring-offset-white'
-                    : '',
-                  !isHighlighted(service.key) && 'opacity-50',
-                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedService('all')}
+                className="underline hover:text-[#0B1D3A]"
               >
-                <div className="aspect-[4/3] w-full overflow-hidden">
-                  <Image
-                    src={service.image}
-                    alt={service.alt}
-                    width={880}
-                    height={656}
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-                <span className="absolute bottom-3.5 left-3.5 rounded-full bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-[#0B1D3A] shadow-sm">
-                  {service.label}
-                </span>
+                Show all
               </button>
-            ))}
-
-            {/* Editorial workflow proof + View all control matching reference Row 1 right */}
-            <div className="flex flex-col justify-between px-1 py-2 md:col-span-6 md:px-4">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="max-w-sm">
-                  <p className="text-base font-medium leading-relaxed text-[#0B1D3A]">
-                    “Every assignment checks technician overlap, bumps schedule
-                    versions atomically, and logs parts and closing notes on the
-                    visit timeline.”
-                  </p>
-                  <p className="mt-2.5 text-xs font-semibold text-[#64748B]">
-                    — NestJS + Prisma Dispatch Guard
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setSelectedService('all')}
-                  className="shrink-0 self-start rounded-xl border-[#DCE6F5] bg-white"
-                >
-                  View all disciplines
-                </Button>
-              </div>
-              <p className="mt-4 hidden text-xs text-[#64748B] md:block">
-                Click any card below or use the hero selector above to focus on a
-                single trade crew.
-              </p>
             </div>
+          ) : null}
+        </div>
 
-            {/* Bottom Row: Offset 3 Cards on right (cols 4-12) with quiet cobalt CTA anchored left */}
-            <div className="hidden flex-col justify-end pb-1 md:col-span-3 md:flex">
-              <Button asChild variant="primary" size="md" className="self-start rounded-xl">
-                <Link href={isSignedIn ? '/jobs' : '#how-it-works'}>
-                  {isSignedIn ? 'Open All Jobs' : 'See 3-step dispatch'}
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
+        {/* Asymmetric Bento Grid matching the visual reference */}
+        <div
+          data-reveal-group
+          className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-12"
+        >
+          {LANDING_SERVICE_ITEMS.slice(0, 2).map((service) => (
+            <button
+              key={service.key}
+              type="button"
+              data-reveal-item
+              onClick={() =>
+                setSelectedService((prev) =>
+                  prev === service.key ? 'all' : service.key,
+                )
+              }
+              className={cn(
+                'fsd-photo-frame group relative overflow-hidden rounded-3xl bg-[#F5F8FD] text-left shadow-sm transition-[transform,opacity,box-shadow] duration-200 md:col-span-3',
+                selectedService === service.key
+                  ? 'ring-2 ring-[#1D4ED8] ring-offset-2 ring-offset-white'
+                  : '',
+                !isHighlighted(service.key) && 'opacity-50',
+              )}
+            >
+              <div className="aspect-[4/3] w-full overflow-hidden">
+                <Image
+                  src={service.image}
+                  alt={service.alt}
+                  width={880}
+                  height={656}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <span className="absolute bottom-3.5 left-3.5 rounded-full bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-[#0B1D3A] shadow-sm">
+                {service.label}
+              </span>
+            </button>
+          ))}
+
+          {/* Editorial workflow proof + View all control matching reference Row 1 right */}
+          <div
+            data-reveal-item
+            className="flex flex-col justify-between px-1 py-2 md:col-span-6 md:px-4"
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="max-w-sm">
+                <p className="text-base font-medium leading-relaxed text-[#0B1D3A]">
+                  “Every assignment checks technician overlap, bumps schedule
+                  versions atomically, and logs parts and closing notes on the
+                  visit timeline.”
+                </p>
+                <p className="mt-2.5 text-xs font-semibold text-[#64748B]">
+                  — NestJS + Prisma Dispatch Guard
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedService('all')}
+                className="shrink-0 self-start rounded-xl border-[#DCE6F5] bg-white"
+              >
+                View all disciplines
               </Button>
             </div>
-
-            {LANDING_SERVICE_ITEMS.slice(2).map((service) => (
-              <button
-                key={service.key}
-                type="button"
-                onClick={() =>
-                  setSelectedService((prev) =>
-                    prev === service.key ? 'all' : service.key,
-                  )
-                }
-                className={cn(
-                  'fsd-photo-frame group relative overflow-hidden rounded-3xl bg-[#F5F8FD] text-left shadow-sm transition-[transform,opacity,box-shadow] duration-200 md:col-span-3',
-                  selectedService === service.key
-                    ? 'ring-2 ring-[#1D4ED8] ring-offset-2 ring-offset-white'
-                    : '',
-                  !isHighlighted(service.key) && 'opacity-50',
-                )}
-              >
-                <div className="aspect-[4/3] w-full overflow-hidden">
-                  <Image
-                    src={service.image}
-                    alt={service.alt}
-                    width={880}
-                    height={656}
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-                <span className="absolute bottom-3.5 left-3.5 rounded-full bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-[#0B1D3A] shadow-sm">
-                  {service.label}
-                </span>
-              </button>
-            ))}
+            <p className="mt-4 hidden text-xs text-[#64748B] md:block">
+              Click any card below or use the hero selector above to focus on a
+              single trade crew.
+            </p>
           </div>
+
+          {/* Bottom Row: Offset 3 Cards on right (cols 4-12) with quiet cobalt CTA anchored left */}
+          <div
+            data-reveal-item
+            className="hidden flex-col justify-end pb-1 md:col-span-3 md:flex"
+          >
+            <Button asChild variant="primary" size="md" className="self-start rounded-xl">
+              <Link href={isSignedIn ? '/jobs' : '#how-it-works'}>
+                {isSignedIn ? 'Open All Jobs' : 'See 3-step dispatch'}
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </Button>
+          </div>
+
+          {LANDING_SERVICE_ITEMS.slice(2).map((service) => (
+            <button
+              key={service.key}
+              type="button"
+              data-reveal-item
+              onClick={() =>
+                setSelectedService((prev) =>
+                  prev === service.key ? 'all' : service.key,
+                )
+              }
+              className={cn(
+                'fsd-photo-frame group relative overflow-hidden rounded-3xl bg-[#F5F8FD] text-left shadow-sm transition-[transform,opacity,box-shadow] duration-200 md:col-span-3',
+                selectedService === service.key
+                  ? 'ring-2 ring-[#1D4ED8] ring-offset-2 ring-offset-white'
+                  : '',
+                !isHighlighted(service.key) && 'opacity-50',
+              )}
+            >
+              <div className="aspect-[4/3] w-full overflow-hidden">
+                <Image
+                  src={service.image}
+                  alt={service.alt}
+                  width={880}
+                  height={656}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <span className="absolute bottom-3.5 left-3.5 rounded-full bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-[#0B1D3A] shadow-sm">
+                {service.label}
+              </span>
+            </button>
+          ))}
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }
 
@@ -677,9 +712,108 @@ export function LandingCategoryStrip({ isSignedIn }: { isSignedIn: boolean }) {
 
 export function LandingSecurityBadge() {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
-      <ShieldCheck className="h-3.5 w-3.5 text-[#FEF08A]" aria-hidden="true" />
-      Server-enforced RBAC · Dispatcher &amp; Technician workflows
-    </span>
+    <div
+      data-hero-trust
+      className="inline-flex items-center justify-center gap-2.5 text-white/95 select-none"
+    >
+      {/* Left Decorative Laurel Wreath */}
+      <svg
+        viewBox="0 0 28 40"
+        fill="none"
+        aria-hidden="true"
+        className="h-8 w-5 shrink-0 text-white/95 sm:h-9 sm:w-6"
+      >
+        <path
+          d="M21 37C12 31 8 21 12 7"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+        <path
+          d="M11 8C7.5 8 5.5 5.5 7 3.5C9.5 4 11.5 6 11 8Z"
+          fill="currentColor"
+        />
+        <path
+          d="M9.5 14C6 13.5 4.2 10.8 6 9C8.6 9.8 10.2 11.8 9.5 14Z"
+          fill="currentColor"
+        />
+        <path
+          d="M9.2 20.5C5.6 20 3.8 17.4 5.8 15.5C8.4 16.3 10 18.4 9.2 20.5Z"
+          fill="currentColor"
+        />
+        <path
+          d="M10.8 27C7.2 27 5.2 24.6 7 22.4C9.5 23 11.2 25 10.8 27Z"
+          fill="currentColor"
+        />
+        <path
+          d="M14.5 32.8C11.2 33.4 9 31.4 10.2 29C12.7 29.2 14.5 30.8 14.5 32.8Z"
+          fill="currentColor"
+        />
+        <path
+          d="M13 13C15.8 11.5 17 9 15 7.5C13 8.5 12.2 10.8 13 13Z"
+          fill="currentColor"
+        />
+        <path
+          d="M12.5 19.5C15.5 18.2 16.8 15.8 15 14.2C12.8 15.2 11.8 17.4 12.5 19.5Z"
+          fill="currentColor"
+        />
+        <path
+          d="M13.8 25.8C16.8 24.8 18.2 22.5 16.6 20.8C14.3 21.6 13.2 23.6 13.8 25.8Z"
+          fill="currentColor"
+        />
+      </svg>
+
+      <div className="text-center text-[11px] font-semibold leading-[1.2] tracking-tight text-white/95 sm:text-xs">
+        <span className="block">Server-enforced RBAC</span>
+        <span className="block text-white/90">Dispatcher &amp; Technician</span>
+      </div>
+
+      {/* Right Mirrored Decorative Laurel Wreath */}
+      <svg
+        viewBox="0 0 28 40"
+        fill="none"
+        aria-hidden="true"
+        className="h-8 w-5 shrink-0 -scale-x-100 text-white/95 sm:h-9 sm:w-6"
+      >
+        <path
+          d="M21 37C12 31 8 21 12 7"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+        <path
+          d="M11 8C7.5 8 5.5 5.5 7 3.5C9.5 4 11.5 6 11 8Z"
+          fill="currentColor"
+        />
+        <path
+          d="M9.5 14C6 13.5 4.2 10.8 6 9C8.6 9.8 10.2 11.8 9.5 14Z"
+          fill="currentColor"
+        />
+        <path
+          d="M9.2 20.5C5.6 20 3.8 17.4 5.8 15.5C8.4 16.3 10 18.4 9.2 20.5Z"
+          fill="currentColor"
+        />
+        <path
+          d="M10.8 27C7.2 27 5.2 24.6 7 22.4C9.5 23 11.2 25 10.8 27Z"
+          fill="currentColor"
+        />
+        <path
+          d="M14.5 32.8C11.2 33.4 9 31.4 10.2 29C12.7 29.2 14.5 30.8 14.5 32.8Z"
+          fill="currentColor"
+        />
+        <path
+          d="M13 13C15.8 11.5 17 9 15 7.5C13 8.5 12.2 10.8 13 13Z"
+          fill="currentColor"
+        />
+        <path
+          d="M12.5 19.5C15.5 18.2 16.8 15.8 15 14.2C12.8 15.2 11.8 17.4 12.5 19.5Z"
+          fill="currentColor"
+        />
+        <path
+          d="M13.8 25.8C16.8 24.8 18.2 22.5 16.6 20.8C14.3 21.6 13.2 23.6 13.8 25.8Z"
+          fill="currentColor"
+        />
+      </svg>
+    </div>
   );
 }

@@ -13,10 +13,13 @@ import { BrandMark } from '@/components/BrandMark';
 import {
   LandingCategoryStrip,
   LandingFilterProvider,
+  LandingHeroDiscoveryControl,
   LandingInteractiveStage,
   LandingSecurityBadge,
   LandingServicesInteractiveShell,
 } from '@/components/LandingInteractiveStage';
+import { LandingMotionOrchestrator } from '@/components/LandingMotionOrchestrator';
+import { LandingNavbar } from '@/components/LandingNavbar';
 import { Button } from '@/components/ui/button';
 import { getCurrentUser } from '@/lib/auth-server';
 import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
@@ -25,31 +28,41 @@ const HERO_FAN_CARDS = [
   {
     src: '/images/hero/tech-hvac.webp',
     alt: 'HVAC specialist carrying diagnostic gauges outdoors under a clear blue sky',
-    wrapperClass:
-      '-mr-5 translate-y-8 -rotate-6 z-[1] w-24 sm:-mr-7 sm:w-36 md:w-44',
+    outerClass:
+      'z-[1] -mr-6 translate-y-[18%] -rotate-[7deg] w-[var(--hero-card-edge-w)] sm:-mr-8 lg:-mr-10',
+    surfaceClass:
+      'rounded-[18px] border-[2.5px] border-white/95 shadow-[0_18px_36px_-12px_rgba(11,29,58,0.28)] sm:rounded-[22px]',
   },
   {
     src: '/images/hero/tech-electrical.webp',
     alt: 'Electrical technician holding a digital multimeter outdoors in bright daylight',
-    wrapperClass:
-      '-mr-4 translate-y-4 -rotate-3 z-[2] w-28 sm:-mr-6 sm:w-40 md:w-48',
+    outerClass:
+      'z-[2] -mr-5 translate-y-[8%] -rotate-[3.5deg] w-[var(--hero-card-mid-w)] sm:-mr-7 lg:-mr-9',
+    surfaceClass:
+      'rounded-[20px] border-[2.5px] border-white/95 shadow-[0_20px_40px_-12px_rgba(11,29,58,0.3)] sm:rounded-[24px]',
   },
   {
     src: '/images/hero/tech-lead.webp',
     alt: 'Lead field engineer smiling with diagnostic inspection kit under clear sky',
-    wrapperClass: 'z-[3] translate-y-0 w-32 sm:w-48 md:w-56',
+    outerClass: 'z-[3] translate-y-0 w-[var(--hero-card-center-w)]',
+    surfaceClass:
+      'rounded-[22px] border-[3px] border-white shadow-[0_26px_52px_-12px_rgba(11,29,58,0.36)] sm:rounded-[28px]',
   },
   {
     src: '/images/hero/tech-plumbing.webp',
     alt: 'Plumbing technician holding a brass pressure wrench in natural morning light',
-    wrapperClass:
-      '-ml-4 translate-y-4 rotate-3 z-[2] w-28 sm:-ml-6 sm:w-40 md:w-48',
+    outerClass:
+      'z-[2] -ml-5 translate-y-[8%] rotate-[3.5deg] w-[var(--hero-card-mid-w)] sm:-ml-7 lg:-ml-9',
+    surfaceClass:
+      'rounded-[20px] border-[2.5px] border-white/95 shadow-[0_20px_40px_-12px_rgba(11,29,58,0.3)] sm:rounded-[24px]',
   },
   {
     src: '/images/hero/tech-maintenance.webp',
     alt: 'Facility maintenance technician carrying inspection clipboard against blue sky',
-    wrapperClass:
-      '-ml-5 translate-y-8 rotate-6 z-[1] w-24 sm:-ml-7 sm:w-36 md:w-44',
+    outerClass:
+      'z-[1] -ml-6 translate-y-[18%] rotate-[7deg] w-[var(--hero-card-edge-w)] sm:-ml-8 lg:-ml-10',
+    surfaceClass:
+      'rounded-[18px] border-[2.5px] border-white/95 shadow-[0_18px_36px_-12px_rgba(11,29,58,0.28)] sm:rounded-[22px]',
   },
 ] as const;
 
@@ -75,152 +88,174 @@ export default async function HomePage() {
       </a>
 
       <LandingFilterProvider>
-        <main id="main-content">
-          {/* Section 1 + Section 2: Royal-to-Sky Hero with soft clouds flowing into Services Showcase */}
-          <div className="fsd-hero-sky relative overflow-hidden pt-4">
-            {/* Soft sunlit cumulus clouds layered naturally across the sky behind the fanned portraits */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute inset-x-0 top-[245px] z-0 h-[330px] sm:top-[265px] sm:h-[420px] lg:top-[270px] lg:h-[500px]"
+        <LandingMotionOrchestrator>
+          <LandingNavbar
+            user={user ? { name: user.name, role: user.role } : null}
+          />
+
+          <main id="main-content">
+            {/* Section 1: 100svh Royal-to-Sky Hero matching reference composition, clouds, 5-card collage & curved white bottom */}
+            <section
+              data-hero-stage
+              className="fsd-hero-sky fsd-hero-stage relative flex flex-col justify-between overflow-hidden"
             >
-              <Image
-                src="/images/hero/sky-clouds.webp"
-                alt=""
-                fill
-                priority
-                sizes="100vw"
-                className="object-cover object-center opacity-95"
-              />
-            </div>
-
-            <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-8">
-              <Link
-                href="/"
-                className="flex shrink-0 items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              {/* Multi-depth sunlit cumulus clouds layered seamlessly behind search bar and technician collage */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[1] overflow-hidden select-none"
               >
-                <BrandMark tone="hero" size="md" />
-                <span className="font-display whitespace-nowrap text-xl font-extrabold tracking-tight text-white">
-                  Field Dispatch
-                </span>
-              </Link>
-
-              <nav
-                aria-label="Landing navigation"
-                className="hidden items-center gap-7 text-sm font-medium whitespace-nowrap text-white/90 lg:flex"
-              >
-                <a
-                  href="#services"
-                  className="whitespace-nowrap transition-colors hover:text-white"
+                <div
+                  data-hero-cloud-back
+                  className="absolute inset-x-[-10%] bottom-0 top-[32%] opacity-55"
+                  style={{
+                    maskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 18%, black 78%, transparent 100%)',
+                    WebkitMaskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 18%, black 78%, transparent 100%)',
+                  }}
                 >
-                  Services
-                </a>
-                <a
-                  href="#how-it-works"
-                  className="whitespace-nowrap transition-colors hover:text-white"
+                  <Image
+                    src="/images/hero/sky-clouds.webp"
+                    alt=""
+                    fill
+                    priority
+                    loading="eager"
+                    sizes="110vw"
+                    className="object-cover object-center brightness-105"
+                  />
+                </div>
+                <div
+                  data-hero-cloud-left
+                  className="absolute inset-x-[-10%] bottom-0 top-[30%] opacity-95"
+                  style={{
+                    maskImage:
+                      'radial-gradient(ellipse 68% 72% at 24% 52%, black 28%, transparent 74%)',
+                    WebkitMaskImage:
+                      'radial-gradient(ellipse 68% 72% at 24% 52%, black 28%, transparent 74%)',
+                  }}
                 >
-                  How it works
-                </a>
-                <a
-                  href="#capabilities"
-                  className="whitespace-nowrap transition-colors hover:text-white"
+                  <Image
+                    src="/images/hero/sky-clouds.webp"
+                    alt=""
+                    fill
+                    priority
+                    loading="eager"
+                    sizes="110vw"
+                    className="object-cover object-left brightness-110"
+                  />
+                </div>
+                <div
+                  data-hero-cloud-right
+                  className="absolute inset-x-[-10%] bottom-0 top-[36%] -scale-x-100 opacity-88"
+                  style={{
+                    maskImage:
+                      'radial-gradient(ellipse 66% 70% at 24% 52%, black 28%, transparent 74%)',
+                    WebkitMaskImage:
+                      'radial-gradient(ellipse 66% 70% at 24% 52%, black 28%, transparent 74%)',
+                  }}
                 >
-                  Capabilities
-                </a>
-                <a
-                  href="#technicians"
-                  className="whitespace-nowrap transition-colors hover:text-white"
-                >
-                  Technicians
-                </a>
-              </nav>
-
-              <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-                {user ? (
-                  <>
-                    <span className="hidden whitespace-nowrap text-xs font-medium text-white/90 xl:inline">
-                      {user.name} · {user.role}
-                    </span>
-                    <Button
-                      asChild
-                      variant="hero"
-                      size="md"
-                      className="rounded-xl whitespace-nowrap"
-                    >
-                      <Link href="/dashboard">Open Dashboard</Link>
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Link
-                      href="/login"
-                      className="whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold text-white/95 transition-colors hover:bg-white/10 hover:text-white"
-                    >
-                      Sign in
-                    </Link>
-                    <Button
-                      asChild
-                      variant="hero"
-                      size="md"
-                      className="rounded-xl whitespace-nowrap"
-                    >
-                      <a href="#services">Explore Dispatch</a>
-                    </Button>
-                  </>
-                )}
+                  <Image
+                    src="/images/hero/sky-clouds.webp"
+                    alt=""
+                    fill
+                    priority
+                    loading="eager"
+                    sizes="110vw"
+                    className="object-cover object-left brightness-105"
+                  />
+                </div>
               </div>
-            </header>
 
-            <div className="relative z-10 mx-auto max-w-4xl px-4 pt-7 text-center sm:px-8 sm:pt-10">
-              <LandingSecurityBadge />
+              {/* Centered Trust Laurels, Condensed Headline, Supporting Copy & Discovery Bar */}
+              <div
+                data-hero-copy
+                className="relative z-10 mx-auto flex w-full max-w-4xl flex-col items-center px-4 pt-[clamp(0.35rem,1.5svh,1.2rem)] text-center sm:px-8"
+              >
+                <LandingSecurityBadge />
 
-              <h1 className="mt-4 font-display text-5xl font-extrabold leading-[0.94] tracking-tight text-white sm:text-7xl lg:text-[5.25rem]">
-                Field dispatch,
-                <br />
-                made easy.
-              </h1>
+                <h1
+                  data-hero-headline
+                  className="fsd-hero-title mt-[clamp(0.35rem,1.1svh,0.75rem)] text-white"
+                >
+                  <span className="block">Field dispatch,</span>
+                  <span className="block">made easy.</span>
+                </h1>
 
-              <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-[#EFF6FF] sm:text-base">
-                Assign active technicians without schedule overlap, inspect
-                every status transition, and close field work with verified
-                parts and notes.
-              </p>
-            </div>
+                <p
+                  data-hero-subtitle
+                  className="fsd-hero-subtitle mx-auto mt-[clamp(0.4rem,1.05svh,0.75rem)] max-w-[490px] text-[#EFF6FF]"
+                >
+                  Assign active technicians without overlap, track every visit
+                  live, and close field work with verified parts and notes.
+                </p>
 
-            <LandingServicesInteractiveShell isSignedIn={isSignedIn}>
-              {/* Fanned 5 Technician Portrait Cards anchored softly across sunlit clouds */}
-              <div className="relative z-10 mx-auto mt-8 flex max-w-5xl items-end justify-center px-2 pb-12 sm:mt-10 sm:pb-16">
-                {HERO_FAN_CARDS.map((card, index) => (
-                  <div
-                    key={card.src}
-                    className={`relative shrink-0 overflow-hidden rounded-2xl border-2 border-white/90 bg-[#93C5FD] shadow-[0_22px_40px_-14px_rgba(11,29,58,0.34)] sm:rounded-3xl ${card.wrapperClass}`}
-                  >
-                    <div className="aspect-[3/4] w-full">
-                      <Image
-                        src={card.src}
-                        alt={card.alt}
-                        width={600}
-                        height={800}
-                        priority={index >= 1 && index <= 3}
-                        className="h-full w-full object-cover object-top"
-                      />
+                <div className="mt-[clamp(0.6rem,1.75svh,1.25rem)] w-full">
+                  <LandingHeroDiscoveryControl isSignedIn={isSignedIn} />
+                </div>
+              </div>
+
+              {/* Layered 5-card Technician Fan emerging from behind the curved white bottom transition */}
+              <div
+                data-hero-fan
+                className="relative z-10 -mb-4 mt-[clamp(0.45rem,1.6svh,1.15rem)] flex min-h-0 flex-1 items-end justify-center px-2 sm:-mb-6 sm:px-6"
+              >
+                <div className="flex items-end justify-center">
+                  {HERO_FAN_CARDS.map((card) => (
+                    <div
+                      key={card.src}
+                      className={`relative shrink-0 ${card.outerClass}`}
+                    >
+                      <div data-hero-card-enter>
+                        <div data-hero-card-parallax>
+                          <div data-hero-card-float>
+                            <div
+                              className={`fsd-hero-card-surface overflow-hidden bg-[#93C5FD] ${card.surfaceClass}`}
+                            >
+                              <div className="aspect-[3/4] w-full">
+                                <Image
+                                  src={card.src}
+                                  alt={card.alt}
+                                  width={600}
+                                  height={800}
+                                  priority
+                                  loading="eager"
+                                  decoding="sync"
+                                  className="h-full w-full object-cover object-top"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </LandingServicesInteractiveShell>
-          </div>
+
+              {/* Smooth curved white hero boundary connecting cleanly to Section 2 */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none relative z-20 h-[var(--hero-curve-h)] w-full shrink-0 rounded-t-[2rem] bg-white sm:rounded-t-[2.75rem] lg:rounded-t-[3.5rem]"
+              />
+            </section>
+
+            {/* Section 2: Services dispatched daily */}
+            <LandingServicesInteractiveShell isSignedIn={isSignedIn} />
 
           {/* Section 3: Warm Cream Surround + White Rounded 3-Step Card */}
           <section
             id="how-it-works"
-            className="bg-[#FFFBEB] px-4 py-16 sm:px-8 sm:py-20"
+            className="scroll-mt-20 bg-[#FFFBEB] px-4 py-16 sm:px-8 sm:py-20"
           >
             <div className="mx-auto max-w-6xl rounded-[2rem] border border-[#EAE4D2] bg-white p-6 shadow-sm sm:p-10">
               <div className="text-center">
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#FEF08A] text-[#0B1D3A]">
                   <CalendarClock className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <h2 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl">
+                <h2
+                  data-reveal-heading
+                  className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl"
+                >
                   Dispatch in 3 steps
                 </h2>
                 <p className="mx-auto mt-2 max-w-lg text-sm text-[#475569] sm:text-base">
@@ -229,9 +264,15 @@ export default async function HomePage() {
                 </p>
               </div>
 
-              <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <div
+                data-reveal-group
+                className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-12"
+              >
                 {/* Step 01 */}
-                <article className="flex flex-col justify-between lg:col-span-3">
+                <article
+                  data-reveal-item
+                  className="flex flex-col justify-between lg:col-span-3"
+                >
                   <div className="fsd-photo-frame relative h-56 overflow-hidden rounded-2xl border border-[#DCE6F5] bg-[#F5F8FD] sm:h-60">
                     <span className="absolute left-3 top-3 z-10 inline-flex h-7 w-7 items-center justify-center rounded-full bg-white font-mono text-xs font-bold text-[#0B1D3A] shadow-sm">
                       01
@@ -261,7 +302,10 @@ export default async function HomePage() {
                 </article>
 
                 {/* Step 02 (Interactive Overlap Conflict Check with matching 02 badge & frame height) */}
-                <article className="flex flex-col justify-between lg:col-span-4">
+                <article
+                  data-reveal-item
+                  className="flex flex-col justify-between lg:col-span-4"
+                >
                   <LandingInteractiveStage />
                   <div className="mt-4">
                     <div className="flex items-center gap-2">
@@ -280,7 +324,10 @@ export default async function HomePage() {
                 </article>
 
                 {/* Step 03 (Wide finale visual aligned to identical height baseline) */}
-                <article className="flex flex-col justify-between lg:col-span-5">
+                <article
+                  data-reveal-item
+                  className="flex flex-col justify-between lg:col-span-5"
+                >
                   <div className="fsd-photo-frame relative h-56 overflow-hidden rounded-2xl border border-[#DCE6F5] bg-[#F5F8FD] sm:h-60">
                     <span className="absolute left-3 top-3 z-10 inline-flex h-7 w-7 items-center justify-center rounded-full bg-white font-mono text-xs font-bold text-[#0B1D3A] shadow-sm">
                       03
@@ -315,14 +362,17 @@ export default async function HomePage() {
           {/* Section 4: Warm Butter Glow Capabilities Section ("Why choose us" editorial layout) */}
           <section
             id="capabilities"
-            className="fsd-butter-glow bg-[#FFFBEB] px-4 py-16 sm:px-8 sm:py-24"
+            className="fsd-butter-glow scroll-mt-20 bg-[#FFFBEB] px-4 py-16 sm:px-8 sm:py-24"
           >
             <div className="mx-auto max-w-6xl">
               <div className="text-center">
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#FEF08A] text-[#0B1D3A]">
                   <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <h2 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl">
+                <h2
+                  data-reveal-heading
+                  className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl"
+                >
                   Built for zero missed handoffs
                 </h2>
                 <p className="mx-auto mt-2 max-w-xl text-sm text-[#475569] sm:text-base">
@@ -331,9 +381,12 @@ export default async function HomePage() {
                 </p>
               </div>
 
-              <div className="mt-12 grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
+              <div
+                data-reveal-group
+                className="mt-12 grid grid-cols-1 items-start gap-8 lg:grid-cols-12"
+              >
                 {/* Left Column: Airy copy row + borderless rounded photo */}
-                <div className="space-y-6 lg:col-span-4">
+                <div data-reveal-item className="space-y-6 lg:col-span-4">
                   <div className="flex items-start gap-3">
                     <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-[#1D4ED8] shadow-xs">
                       <ShieldCheck className="h-4 w-4" aria-hidden="true" />
@@ -362,7 +415,7 @@ export default async function HomePage() {
                 </div>
 
                 {/* Center Column: Elevated white summary strip + two quiet airy copy rows */}
-                <div className="space-y-6 lg:col-span-4">
+                <div data-reveal-item className="space-y-6 lg:col-span-4">
                   <div className="rounded-2xl border border-white/90 bg-white p-3 shadow-sm">
                     <div className="flex items-center justify-between gap-3 border-b border-[#DCE6F5] pb-2.5 text-xs">
                       <span className="font-semibold text-[#0B1D3A]">
@@ -417,7 +470,7 @@ export default async function HomePage() {
                 </div>
 
                 {/* Right Column: Borderless rounded photo + emerald timeline block */}
-                <div className="space-y-6 lg:col-span-4">
+                <div data-reveal-item className="space-y-6 lg:col-span-4">
                   <div className="fsd-photo-frame aspect-[4/3] overflow-hidden rounded-3xl bg-[#F5F8FD] shadow-md">
                     <Image
                       src="/images/services/hvac.webp"
@@ -453,14 +506,17 @@ export default async function HomePage() {
           {/* Section 6: Meet Active Technicians (Clean edge-to-edge circular sky-blue crops) */}
           <section
             id="technicians"
-            className="bg-white px-4 py-16 sm:px-8 sm:py-24"
+            className="scroll-mt-20 bg-white px-4 py-16 sm:px-8 sm:py-24"
           >
             <div className="mx-auto max-w-6xl">
               <div className="text-center">
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#FEF08A] text-[#0B1D3A]">
                   <Users className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <h2 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl">
+                <h2
+                  data-reveal-heading
+                  className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#0B1D3A] sm:text-5xl"
+                >
                   Meet your active technicians
                 </h2>
                 <p className="mx-auto mt-2 max-w-lg text-sm text-[#475569] sm:text-base">
@@ -469,13 +525,17 @@ export default async function HomePage() {
                 </p>
               </div>
 
-              <div className="mt-12 grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5">
+              <div
+                data-reveal-group
+                className="mt-12 grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5"
+              >
                 {TEAM_ROSTER_DISPLAY.map((member) => {
                   const profile = getTechnicianProfileVisual(member.key);
                   if (!profile) return null;
                   return (
                     <div
                       key={member.key}
+                      data-reveal-item
                       className="flex flex-col items-center text-center"
                     >
                       <div className="aspect-square w-36 overflow-hidden rounded-full bg-gradient-to-b from-[#BAE6FD] to-[#E0F2FE] shadow-sm sm:w-44">
@@ -504,7 +564,10 @@ export default async function HomePage() {
           <section className="bg-white px-4 pb-16 sm:px-8 sm:pb-20">
             <div className="fsd-panel-cobalt mx-auto flex max-w-6xl flex-col items-center justify-between gap-6 rounded-[2rem] px-6 py-10 text-center text-white shadow-lg sm:flex-row sm:px-12 sm:py-14 sm:text-left">
               <div className="max-w-xl">
-                <h2 className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-5xl">
+                <h2
+                  data-reveal-heading
+                  className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-5xl"
+                >
                   Ready to run today’s dispatch?
                 </h2>
                 <p className="mt-2 text-sm text-[#EFF6FF] sm:text-base">
@@ -525,7 +588,8 @@ export default async function HomePage() {
               </Button>
             </div>
           </section>
-        </main>
+          </main>
+        </LandingMotionOrchestrator>
       </LandingFilterProvider>
 
       {/* Midnight Navy Brand Footer */}
