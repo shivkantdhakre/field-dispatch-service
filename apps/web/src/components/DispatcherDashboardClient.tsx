@@ -679,7 +679,7 @@ export function DispatcherDashboardClient({
                 <ChevronLeft className="h-4 w-4" aria-hidden="true" />
               </button>
 
-              <label className="inline-flex items-center gap-1.5 px-2 text-xs font-semibold text-[#0B1D3A]">
+              <label className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#0B1D3A] focus-within:ring-2 focus-within:ring-[#1D4ED8]/30">
                 <CalendarDays
                   className="h-3.5 w-3.5 text-[#1D4ED8]"
                   aria-hidden="true"
@@ -689,7 +689,7 @@ export function DispatcherDashboardClient({
                   aria-label="Dispatch board date"
                   value={selectedBoardDate}
                   onChange={(e) => handleDateChange(e.target.value)}
-                  className="bg-transparent font-mono text-xs font-semibold text-[#0B1D3A] outline-none"
+                  className="bg-transparent font-mono text-xs font-semibold text-[#0B1D3A] focus:outline-none"
                 />
               </label>
 

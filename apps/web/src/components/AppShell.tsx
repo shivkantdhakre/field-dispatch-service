@@ -283,7 +283,7 @@ export function AppShell({
         <div className="flex h-15 items-center gap-2.5 border-b border-[#DCE6F5] px-4">
           <Link
             href="/dashboard"
-            className="flex min-w-0 items-center gap-2.5 rounded-xl focus-visible:outline-none"
+            className="flex min-w-0 items-center gap-2.5 rounded-xl focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-2 focus-visible:outline-none"
           >
             <BrandMark size="sm" />
             <span className="font-display block truncate text-lg font-extrabold tracking-tight text-[#0B1D3A]">
