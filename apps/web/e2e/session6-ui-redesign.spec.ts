@@ -405,12 +405,24 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     expect(devResp?.status()).toBe(404);
     expectHttpError = false;
 
-    // 1. Landing hero photos, discovery controls, interactive conflict guard & team portraits
+    // 1. Landing hero composition across laptop, scaled-DPI, tablet & mobile viewports
+    const heroViewports = [
+      { name: '1440x900', width: 1440, height: 900, checkFold: true },
+      { name: '1366x768', width: 1366, height: 768, checkFold: true },
+      { name: '1440x750', width: 1440, height: 750, checkFold: true },
+      { name: '1152x648-125pct', width: 1152, height: 648, checkFold: true },
+      { name: '960x580-150pct', width: 960, height: 580, checkFold: true },
+      { name: '768x1024-tablet', width: 768, height: 1024, checkFold: true },
+      { name: '390x844-mobile', width: 390, height: 844, checkFold: false },
+    ] as const;
+
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
     await expect(
       page.getByRole('heading', { level: 1, name: /Field dispatch/i }),
     ).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(1300);
 
     const landingImgs = page.locator('main img');
     const imgCount = await landingImgs.count();
@@ -425,6 +437,49 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
     }
 
     await expect(page.locator('a[href="/login"]')).toHaveCount(1);
+
+    for (const hvp of heroViewports) {
+      await page.setViewportSize({ width: hvp.width, height: hvp.height });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(150);
+      await assertNoHorizontalOverflow(page, `/ @ ${hvp.name}`);
+
+      const layoutMetrics = await page.evaluate(() => {
+        const h1 = document.querySelector('[data-hero-headline]');
+        const search = document.querySelector('[data-hero-search]');
+        const servicesHeading = document.querySelector('#services h2');
+        const h1Opacity = h1 ? Number(getComputedStyle(h1).opacity) : 0;
+        const searchRect = search ? search.getBoundingClientRect() : null;
+        const servicesTop = servicesHeading
+          ? servicesHeading.getBoundingClientRect().top
+          : 0;
+        return {
+          h1Opacity,
+          searchBottom: searchRect ? Math.round(searchRect.bottom) : 0,
+          servicesTop: Math.round(servicesTop),
+          innerHeight: window.innerHeight,
+        };
+      });
+      expect(layoutMetrics.h1Opacity).toBe(1);
+      expect(layoutMetrics.searchBottom).toBeLessThan(layoutMetrics.innerHeight);
+      if (hvp.checkFold) {
+        expect(
+          layoutMetrics.servicesTop,
+          `Expected #services heading below initial fold at ${hvp.name}`,
+        ).toBeGreaterThanOrEqual(layoutMetrics.innerHeight);
+      }
+    }
+
+    // Sticky landing navbar + scroll reveal + mobile dropdown checks
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => window.scrollTo(0, 920));
+    await page.waitForTimeout(700);
+    await expect(page.locator('header[data-hero-nav]')).toHaveAttribute(
+      'data-scrolled',
+      'true',
+    );
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(300);
 
     await expect(
       page.getByText('409 Conflict blocked before double-booking.'),
@@ -446,6 +501,30 @@ test.describe('Session 6 UI Redesign Responsive, A11y & Polish Verification', ()
 
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(page, '/ @ 390x844');
+    const landingMenuBtn = page.getByRole('button', {
+      name: 'Open navigation menu',
+    });
+    const menuBtnBox = await landingMenuBtn.boundingBox();
+    expect(menuBtnBox).not.toBeNull();
+    expect((menuBtnBox?.x ?? 0) + (menuBtnBox?.width ?? 0)).toBeLessThanOrEqual(
+      390,
+    );
+    await landingMenuBtn.click();
+    await expect(
+      page.getByRole('menuitem', { name: 'Services' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Verify reduced-motion keeps hero immediately visible at opacity 1
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    const reducedHeroOpacity = await page.evaluate(() => {
+      const h1 = document.querySelector('[data-hero-headline]');
+      return h1 ? Number(getComputedStyle(h1).opacity) : 0;
+    });
+    expect(reducedHeroOpacity).toBe(1);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     await page.goto('/login');
     await assertNoHorizontalOverflow(page, '/login @ 390x844');
