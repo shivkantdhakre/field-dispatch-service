@@ -3,6 +3,14 @@ import localFont from 'next/font/local';
 import { Providers } from '@/components/Providers';
 import './globals.css';
 
+const oswald = localFont({
+  src: '../../node_modules/@fontsource-variable/oswald/files/oswald-latin-wght-normal.woff2',
+  weight: '200 700',
+  style: 'normal',
+  variable: '--font-oswald',
+  display: 'swap',
+});
+
 const barlowCondensed = localFont({
   src: [
     {
@@ -64,7 +72,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${barlowCondensed.variable} ${onest.variable} ${jetBrainsMono.variable}`}
+      className={`${oswald.variable} ${barlowCondensed.variable} ${onest.variable} ${jetBrainsMono.variable}`}
     >
       <body className="min-h-screen bg-[#FAF8F2] font-sans text-[#0B1D3A] antialiased">
         <Providers>{children}</Providers>
