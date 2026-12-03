@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type ReactNode,
@@ -145,16 +146,21 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [activeAlertCount, setActiveAlertCount] = useState<number>(0);
+  const [activeAlertCount, setActiveAlertCount] = useState<number | null>(null);
+  const badgeAbortRef = useRef<AbortController | null>(null);
 
   const navItems = user.role === 'DISPATCHER' ? DISPATCHER_NAV : TECHNICIAN_NAV;
 
   const refreshAlertBadge = useCallback(async () => {
     if (user.role !== 'DISPATCHER') return;
+    badgeAbortRef.current?.abort();
+    const controller = new AbortController();
+    badgeAbortRef.current = controller;
     try {
       const response = await fetch('/api/late-alerts?page=1&pageSize=1', {
         method: 'GET',
         cache: 'no-store',
+        signal: controller.signal,
       });
       if (!response.ok) return;
       const body = (await response.json()) as PaginatedLateAlertsResponse;
@@ -162,7 +168,7 @@ export function AppShell({
         setActiveAlertCount(body.meta.total);
       }
     } catch {
-      // Badge updates silently on transient connectivity hiccups
+      // Badge updates silently on transient connectivity or abort
     }
   }, [user.role]);
 
@@ -176,12 +182,20 @@ export function AppShell({
 
     const onAlertsChanged = () => void refreshAlertBadge();
     const onWindowFocus = () => void refreshAlertBadge();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshAlertBadge();
+      }
+    };
 
     window.addEventListener(LATE_ALERTS_CHANGED_EVENT, onAlertsChanged);
     window.addEventListener('focus', onWindowFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener(LATE_ALERTS_CHANGED_EVENT, onAlertsChanged);
       window.removeEventListener('focus', onWindowFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      badgeAbortRef.current?.abort();
     };
   }, [refreshAlertBadge, user.role]);
 
@@ -233,7 +247,7 @@ export function AppShell({
           }}
           aria-current={active ? 'page' : undefined}
           className={cn(
-            'group relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors',
+            'group relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:outline-none',
             active
               ? 'bg-[#EFF6FF] text-[#1D4ED8] shadow-[inset_0_0_0_1px_#BFDBFE]'
               : 'text-[#475569] hover:bg-[#F5F8FD] hover:text-[#0B1D3A]',
@@ -261,15 +275,19 @@ export function AppShell({
           {item.showAlertBadge && user.role === 'DISPATCHER' ? (
             <span
               data-testid="alerts-nav-badge"
-              aria-label={`${activeAlertCount} active running-late alerts`}
+              aria-label={
+                activeAlertCount === null
+                  ? 'Loading active running-late alerts'
+                  : `${activeAlertCount} active running-late alerts`
+              }
               className={cn(
                 'tabular-nums inline-flex min-w-[1.35rem] items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold leading-none',
-                activeAlertCount > 0
+                activeAlertCount !== null && activeAlertCount > 0
                   ? 'bg-[#DC2626] text-white'
                   : 'border border-[#DCE6F5] bg-[#F5F8FD] text-[#475569]',
               )}
             >
-              {activeAlertCount}
+              {activeAlertCount === null ? '—' : activeAlertCount}
             </span>
           ) : null}
         </Link>
@@ -300,21 +318,7 @@ export function AppShell({
         </nav>
 
         <div className="border-t border-[#DCE6F5] p-3">
-          {user.role === 'DISPATCHER' ? (
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              className="mb-2.5 flex w-full items-center justify-between rounded-xl border border-[#DCE6F5] bg-[#F5F8FD] px-2.5 py-1.5 text-xs text-[#475569] transition-colors hover:border-[#93C5FD] hover:bg-white hover:text-[#0B1D3A]"
-            >
-              <span className="flex items-center gap-1.5">
-                <CommandIcon className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                <span>Quick jump</span>
-              </span>
-              <span className="font-mono text-[11px] text-[#64748B]">⌘K</span>
-            </button>
-          ) : null}
-
-          <div className="rounded-xl border border-[#DCE6F5] bg-[#FFFBEB] px-3 py-2.5 text-xs">
+          <div className="rounded-xl border border-[#DCE6F5] bg-[#F5F8FD] px-3 py-2.5 text-xs">
             <div className="flex items-center gap-2 font-semibold text-[#0B1D3A]">
               {user.role === 'DISPATCHER' ? (
                 <ShieldCheck
@@ -331,8 +335,8 @@ export function AppShell({
                 {user.role === 'DISPATCHER' ? 'Dispatch Console' : 'Field Workspace'}
               </span>
             </div>
-            <p className="mt-0.5 text-[11px] text-[#475569]">
-              Overlap-safe scheduling active
+            <p className="mt-0.5 truncate text-[11px] text-[#475569]">
+              {user.email}
             </p>
           </div>
         </div>
@@ -481,7 +485,9 @@ export function AppShell({
                 >
                   <Icon className="text-[#475569]" aria-hidden="true" />
                   <span>{item.label}</span>
-                  {item.showAlertBadge && activeAlertCount > 0 ? (
+                  {item.showAlertBadge &&
+                  activeAlertCount !== null &&
+                  activeAlertCount > 0 ? (
                     <CommandShortcut>{activeAlertCount} active</CommandShortcut>
                   ) : null}
                 </CommandItem>

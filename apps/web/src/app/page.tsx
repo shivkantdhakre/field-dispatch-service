@@ -462,8 +462,8 @@ export default async function HomePage() {
                         Versioned schedule locking
                       </h3>
                       <p className="mt-1 text-xs leading-relaxed text-[#475569]">
-                        Schedule versions bump cleanly on every update so late
-                        alerts and bulk dispatch never go stale.
+                        Schedule versions increment automatically on every
+                        update so late alerts and bulk dispatch stay accurate.
                       </p>
                     </div>
                   </div>
@@ -520,8 +520,7 @@ export default async function HomePage() {
                   Meet your active technicians
                 </h2>
                 <p className="mx-auto mt-2 max-w-lg text-sm text-[#475569] sm:text-base">
-                  Rostered specialists coordinated cleanly across daily
-                  windows.
+                  Rostered specialists scheduled across daily dispatch windows.
                 </p>
               </div>
 

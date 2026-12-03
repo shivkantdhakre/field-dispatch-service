@@ -103,7 +103,7 @@ const WORKFLOW_DESTINATIONS = [
     label: 'Alerts · Late Monitor',
     targetHref: '/alerts',
     sectionId: 'capabilities',
-    hint: 'Real-time overdue checks keyed cleanly to schedule versions',
+    hint: 'Real-time overdue checks keyed directly to schedule versions',
   },
 ] as const;
 
@@ -412,7 +412,7 @@ export function LandingInteractiveStage() {
         ) : (
           <>
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-            <span>Assigned cleanly · Schedule v4 synced.</span>
+            <span>Schedule verified · v4 synced.</span>
           </>
         )}
       </div>
