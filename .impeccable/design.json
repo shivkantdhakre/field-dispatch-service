@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T10:40:00.000Z",
+  "title": "Design System: Field Service Dispatch",
+  "extensions": {
+    "colorMeta": {
+      "cobalt-primary": {
+        "role": "primary",
+        "displayName": "Royal Cobalt",
+        "canonical": "oklch(48.8% 0.217 264.3)",
+        "tonalRamp": ["#0D2266", "#133294", "#1740B8", "#1D4ED8", "#3B82F6", "#60A5FA", "#BFDBFE", "#EFF6FF"]
+      },
+      "cobalt-hover": {
+        "role": "primary",
+        "displayName": "Cobalt Hover",
+        "canonical": "oklch(44.2% 0.205 264.6)",
+        "tonalRamp": ["#0A1B52", "#10287A", "#14349B", "#1740B8", "#2563EB", "#60A5FA", "#DBEAFE", "#F5F8FD"]
+      },
+      "sky-mist": {
+        "role": "secondary",
+        "displayName": "Sky Mist",
+        "canonical": "oklch(94.8% 0.036 226.4)",
+        "tonalRamp": ["#075985", "#0369A1", "#0284C7", "#38BDF8", "#7DD3FC", "#BAE6FD", "#E0F2FE", "#F0F9FF"]
+      },
+      "butter-glow": {
+        "role": "tertiary",
+        "displayName": "Butter Highlight",
+        "canonical": "oklch(90.5% 0.168 98.1)",
+        "tonalRamp": ["#713F12", "#854D0E", "#CA8A04", "#EAB308", "#FACC15", "#FDE047", "#FEF08A", "#FEFCE8"]
+      },
+      "cream-canvas": {
+        "role": "neutral",
+        "displayName": "Warm Cream Canvas",
+        "canonical": "oklch(97.9% 0.009 88.2)",
+        "tonalRamp": ["#334155", "#475569", "#64748B", "#94A3B8", "#CBD5E1", "#E2E8F0", "#FAF8F2", "#FFFFFF"]
+      },
+      "midnight-ink": {
+        "role": "neutral",
+        "displayName": "Midnight Navy",
+        "canonical": "oklch(22.8% 0.068 256.8)",
+        "tonalRamp": ["#061124", "#0B1D3A", "#142B52", "#1E3A6E", "#334155", "#475569", "#94A3B8", "#E2E8F0"]
+      }
+    },
+    "typographyMeta": {
+      "hero": {
+        "displayName": "Hero",
+        "purpose": "Landing page hero headline in Oswald Variable 600 (clamp 2.3rem–5.8rem)."
+      },
+      "display": {
+        "displayName": "Display",
+        "purpose": "Landing section titles in Barlow Condensed 800."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Workspace page headers and primary titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card headings, Dispatch Board bar, and modal headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Operational UI copy, descriptions, and form inputs."
+      },
+      "label": {
+        "displayName": "Label / Mono",
+        "purpose": "Short job IDs, timestamps, durations, and schedule version tags."
+      },
+      "micro": {
+        "displayName": "Micro / Mono",
+        "purpose": "Dense chart axis labels, avatar initials, and compact cell metadata (11px)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "popover",
+        "value": "0 2px 6px rgba(11, 29, 58, 0.05), 0 12px 28px -6px rgba(11, 29, 58, 0.11)",
+        "purpose": "Elevated dropdowns, popovers, and landing discovery bar."
+      },
+      {
+        "name": "overlay",
+        "value": "0 8px 20px -4px rgba(11, 29, 58, 0.1), 0 24px 48px -12px rgba(11, 29, 58, 0.18)",
+        "purpose": "Modal dialogs and dual-panel authentication cards."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.23, 1, 0.32, 1)",
+        "purpose": "Interactive hover/press transitions and panel reveals."
+      },
+      {
+        "name": "ease-drawer",
+        "value": "cubic-bezier(0.32, 0.72, 0, 1)",
+        "purpose": "Mobile Sheet navigation drawer slide easing."
+      }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "390px" },
+      { "name": "tablet", "value": "768px" },
+      { "name": "laptop", "value": "1024px" },
+      { "name": "desktop", "value": "1280px" },
+      { "name": "wide", "value": "1440px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary operational CTA used for job creation, technician assignment, and form submissions.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg><span>Create Job</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border: 0; border-radius: 12px; background: #1D4ED8; color: #FFFFFF; font-family: 'Onest Variable', ui-sans-serif, sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1); } .ds-btn-primary:hover { background: #1740B8; } .ds-btn-primary:active { transform: scale(0.97); } .ds-btn-primary:focus-visible { outline: 2px solid #1D4ED8; outline-offset: 2px; }"
+    },
+    {
+      "name": "Butter Accent Button",
+      "kind": "button",
+      "refersTo": "button-butter",
+      "description": "Secondary warm butter-yellow conversion button on cobalt landing banners.",
+      "html": "<button type=\"button\" class=\"ds-btn-butter\"><span>Sign In Now</span><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg></button>",
+      "css": ".ds-btn-butter { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 20px; border: 1px solid #FACC15; border-radius: 12px; background: #FEF08A; color: #0B1D3A; font-family: 'Onest Variable', ui-sans-serif, sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1); } .ds-btn-butter:hover { background: #FDE047; } .ds-btn-butter:focus-visible { outline: 2px solid #0B1D3A; outline-offset: 2px; }"
+    },
+    {
+      "name": "Status Chip (Butter)",
+      "kind": "chip",
+      "refersTo": "badge-butter",
+      "description": "Highlight pill badge for queue counts, Next Active Visit tags, and Highest Load callouts.",
+      "html": "<span class=\"ds-chip-butter\">2 unassigned</span>",
+      "css": ".ds-chip-butter { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 9999px; border: 1px solid #FDE047; background: #FEF9C3; color: #854D0E; font-family: 'Onest Variable', ui-sans-serif, sans-serif; font-size: 12px; font-weight: 600; white-space: nowrap; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Single-line accessible input used in auth forms, search filters, and job scheduling dialogs.",
+      "html": "<input type=\"text\" class=\"ds-input\" value=\"Koramangala Precision Diagnostic Lab\" aria-label=\"Customer name\" />",
+      "css": ".ds-input { width: 100%; height: 38px; padding: 0 12px; border: 1px solid #DCE6F5; border-radius: 12px; background: #FFFFFF; color: #0B1D3A; font-family: 'Onest Variable', ui-sans-serif, sans-serif; font-size: 14px; transition: border-color 160ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1); } .ds-input:focus-visible { outline: none; border-color: #1D4ED8; box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.16); }"
+    },
+    {
+      "name": "Operational Card Surface",
+      "kind": "card",
+      "refersTo": "card-surface",
+      "description": "Single-border elevated container separating unassigned queues, timelines, and telemetry modules.",
+      "html": "<section class=\"ds-card\"><div class=\"ds-card-head\"><strong>Dispatch Board</strong><span class=\"ds-chip-butter\">2 unassigned</span></div><p class=\"ds-card-meta\">Active service window across Bengaluru crew.</p></section>",
+      "css": ".ds-card { border: 1px solid #DCE6F5; border-radius: 16px; background: #FFFFFF; color: #0B1D3A; padding: 20px; font-family: 'Onest Variable', ui-sans-serif, sans-serif; } .ds-card-head { display: flex; align-items: center; gap: 10px; font-size: 16px; } .ds-card-meta { margin: 8px 0 0; color: #475569; font-size: 13px; }"
+    },
+    {
+      "name": "Sidebar Nav Link",
+      "kind": "nav",
+      "description": "Active navigation item inside Direction 1 light left rail with cobalt bar indicator.",
+      "html": "<a href=\"#board\" class=\"ds-nav-active\" aria-current=\"page\"><span class=\"ds-nav-bar\" aria-hidden=\"true\"></span><span>Dashboard</span></a>",
+      "css": ".ds-nav-active { position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 12px; background: #EFF6FF; color: #1D4ED8; text-decoration: none; font-family: 'Onest Variable', ui-sans-serif, sans-serif; font-size: 14px; font-weight: 600; box-shadow: inset 0 0 0 1px #BFDBFE; transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1); } .ds-nav-active:hover { background: #DBEAFE; } .ds-nav-bar { position: absolute; left: 4px; top: 6px; bottom: 6px; width: 4px; border-radius: 9999px; background: #1D4ED8; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Daylight Dispatch Clarity",
+    "overview": "Royal cobalt commits sit over warm cream canvases (`#FAF8F2`), white cards (`#FFFFFF`), and sky-blue accents (`#E0F2FE`); butter yellow (`#FEF9C3`) strictly flags queues and spotlights.",
+    "keyCharacteristics": [
+      "Single-border white cards (`1px solid`) over warm cream workspace.",
+      "Condensed display headings with geometric sans copy and tabular mono IDs."
+    ],
+    "rules": [
+      {
+        "name": "The Accent Discipline Rule",
+        "body": "Yellow never replaces cobalt on commit CTAs; gradients appear only on `.fsd-hero-sky` and `.fsd-panel-cobalt`.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Integrity Rule",
+        "body": "Numeric KPIs, timestamps, shares, and charts enforce `font-variant-numeric: tabular-nums`.",
+        "section": "typography"
+      },
+      {
+        "name": "The Single-Border Rule",
+        "body": "Never nest bordered cards inside bordered containers when `divide-y` hairlines convey grouping.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do preserve role isolation—never render emails in Technician Workload or leak dispatcher metrics to technician routes.",
+      "Do use explicit CSS transitions, gate `scale(0.97)` on `@media (hover: hover) and (pointer: fine)`, apply `overflow-wrap: anywhere`, and pair `AvatarImage` with `AvatarFallback`."
+    ],
+    "donts": [
+      "Don't invent fake maps, reviews, payments, or mock data, nor use purple gradients, green themes, nested borders, or uppercase kickers."
+    ]
+  }
+}

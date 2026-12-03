@@ -17,3 +17,7 @@ test-results/
 .env.*.local
 *.log
 .DS_Store
+.agents/
+.codex/
+.impeccable/config.local.json
+.impeccable/hook.cache.json

@@ -1,27 +1,32 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { AlertCircle, Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+
+interface LoginErrorPayload {
+  message?: string | string[];
+}
 
 export function LoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
 
     const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      setErrorMessage('Please enter your email address.');
-      return;
-    }
-    if (!password) {
-      setErrorMessage('Please enter your password.');
+    if (!trimmedEmail || !password) {
+      setErrorMessage('Enter both your email address and password.');
       return;
     }
 
@@ -30,18 +35,22 @@ export function LoginForm() {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail, password }),
+        body: JSON.stringify({
+          email: trimmedEmail,
+          password,
+        }),
       });
 
       if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as {
-          message?: string | string[];
-        } | null;
-        const msg = Array.isArray(data?.message)
-          ? data.message.join(', ')
-          : data?.message;
+        const body = (await response.json().catch(() => null)) as
+          | LoginErrorPayload
+          | null;
+        const rawMsg = body?.message;
+        const msg = Array.isArray(rawMsg) ? rawMsg.join(', ') : rawMsg;
         setErrorMessage(
-          msg || 'Unable to sign in. Please verify your credentials.',
+          msg && msg.trim().length > 0
+            ? msg
+            : 'Invalid email or password. Please verify your credentials.',
         );
         return;
       }
@@ -49,81 +58,96 @@ export function LoginForm() {
       router.push('/dashboard');
       router.refresh();
     } catch {
-      setErrorMessage('Network error while contacting authentication service.');
+      setErrorMessage(
+        'Unable to reach the authentication service. Please try again.',
+      );
     } finally {
       setIsSubmitting(false);
     }
-  }
+  };
 
   return (
-    <form onSubmit={handleSubmit} className="mt-6 space-y-5" noValidate>
+    <form onSubmit={handleSubmit} className="space-y-4" noValidate>
       {errorMessage ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-        >
-          {errorMessage}
-        </div>
+        <Alert variant="destructive" className="py-3 pl-10">
+          <AlertCircle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+          <AlertDescription className="mt-0 font-medium text-[#991B1B]">
+            {errorMessage}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
-      <div>
-        <label
-          htmlFor="email"
-          className="block text-sm font-medium text-slate-700"
-        >
-          Email address
-        </label>
-        <input
-          id="email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          disabled={isSubmitting}
-          placeholder="you@company.com"
-          className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20 disabled:bg-slate-100"
-        />
+      <div className="space-y-1.5">
+        <Label htmlFor="login-email">Email address</Label>
+        <div className="relative">
+          <Mail
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+            aria-hidden="true"
+          />
+          <Input
+            id="login-email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            spellCheck={false}
+            placeholder="name@company.com…"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            disabled={isSubmitting}
+            required
+            className="h-10 pl-9.5"
+          />
+        </div>
       </div>
 
-      <div>
-        <label
-          htmlFor="password"
-          className="block text-sm font-medium text-slate-700"
-        >
-          Password
-        </label>
-        <div className="relative mt-1.5">
-          <input
-            id="password"
+      <div className="space-y-1.5">
+        <Label htmlFor="login-password">Password</Label>
+        <div className="relative">
+          <Lock
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+            aria-hidden="true"
+          />
+          <Input
+            id="login-password"
             name="password"
             type={showPassword ? 'text' : 'password'}
             autoComplete="current-password"
-            required
+            placeholder="Enter password…"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(event) => setPassword(event.target.value)}
             disabled={isSubmitting}
-            className="block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 pr-16 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20 disabled:bg-slate-100"
+            required
+            className="h-10 pr-24 pl-9.5"
           />
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
-            className="absolute inset-y-0 right-0 flex items-center px-3 text-xs font-medium text-slate-600 hover:text-slate-900"
-            aria-label={showPassword ? 'Hide password' : 'Show password'}
+            className="absolute inset-y-1 right-1 inline-flex items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[#475569] transition-colors hover:bg-[#F5F8FD] hover:text-[#0B1D3A] focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/30 focus-visible:outline-none"
           >
-            {showPassword ? 'Hide' : 'Show'}
+            {showPassword ? (
+              <>
+                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Hide password</span>
+              </>
+            ) : (
+              <>
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Show password</span>
+              </>
+            )}
           </button>
         </div>
       </div>
 
-      <button
+      <Button
         type="submit"
+        variant="primary"
+        size="lg"
         disabled={isSubmitting}
-        className="flex w-full items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+        className="mt-2 h-11 w-full"
       >
-        {isSubmitting ? 'Signing in...' : 'Sign in'}
-      </button>
+        {isSubmitting ? 'Signing in…' : 'Sign in'}
+      </Button>
     </form>
   );
 }

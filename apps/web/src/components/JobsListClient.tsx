@@ -1,12 +1,42 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import {
+  AlertCircle,
+  CheckCircle2,
+  FilterX,
+  Layers,
+  Plus,
+  Search,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { AssignmentModal } from '@/components/AssignmentModal';
+import { DailyCsvExportControl } from '@/components/DailyCsvExportControl';
+import {
+  EmptyFilterIllustration,
+  NoJobsIllustration,
+} from '@/components/illustrations/DispatchVisuals';
+import {
+  PriorityBadge,
+  StatusBadge,
+  shortJobRef,
+} from '@/components/JobBadges';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { ConfirmActionDialog } from '@/components/ui/ConfirmActionDialog';
+import { Input } from '@/components/ui/input';
+import { ModalDialog } from '@/components/ui/ModalDialog';
+import { Select } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import { formatDateTimeInBusinessTz } from '@/lib/datetime';
+import { getUserInitials } from '@/lib/format';
+import { getTechnicianProfileVisual } from '@/lib/technician-avatars';
 import type {
   ActiveTechnicianSummary,
-  ApiErrorBody,
   BulkAssignResponse,
   JobPriority,
   JobRecord,
@@ -16,21 +46,10 @@ import type {
   SortOrder,
   UserRole,
 } from '@/lib/types';
-import { AssignmentModal } from './AssignmentModal';
-import { extractErrorMessage } from './ConflictAlert';
-import { DailyCsvExportControl } from './DailyCsvExportControl';
-import { PriorityBadge, StatusBadge, shortJobRef } from './JobBadges';
+import { cn } from '@/lib/utils';
 
-interface JobsListClientProps {
-  role: UserRole;
-  businessTimezone: string;
-  initialBulkMode?: boolean;
-}
-
-const DEFAULT_PAGE_SIZE = 10;
-const MAX_BULK_SELECTION = 50;
-
-const JOB_STATUS_OPTIONS: Array<{ value: JobStatus; label: string }> = [
+const STATUS_OPTIONS: Array<{ value: '' | JobStatus; label: string }> = [
+  { value: '', label: 'All statuses' },
   { value: 'UNASSIGNED', label: 'Unassigned' },
   { value: 'ASSIGNED', label: 'Assigned' },
   { value: 'EN_ROUTE', label: 'En Route' },
@@ -38,19 +57,31 @@ const JOB_STATUS_OPTIONS: Array<{ value: JobStatus; label: string }> = [
   { value: 'COMPLETED', label: 'Completed' },
 ];
 
-const JOB_PRIORITY_OPTIONS: Array<{ value: JobPriority; label: string }> = [
-  { value: 'LOW', label: 'Low' },
-  { value: 'NORMAL', label: 'Normal' },
-  { value: 'HIGH', label: 'High' },
+const PRIORITY_OPTIONS: Array<{ value: '' | JobPriority; label: string }> = [
+  { value: '', label: 'All priorities' },
   { value: 'URGENT', label: 'Urgent' },
+  { value: 'HIGH', label: 'High' },
+  { value: 'NORMAL', label: 'Normal' },
+  { value: 'LOW', label: 'Low' },
 ];
 
-const SORT_FIELD_OPTIONS: Array<{ value: JobSortField; label: string }> = [
+const SORT_BY_OPTIONS: Array<{ value: JobSortField; label: string }> = [
   { value: 'scheduledStartAt', label: 'Scheduled Start' },
-  { value: 'customerName', label: 'Customer Name' },
   { value: 'createdAt', label: 'Created At' },
-  { value: 'updatedAt', label: 'Updated At' },
+  { value: 'updatedAt', label: 'Last Updated' },
+  { value: 'customerName', label: 'Customer Name' },
 ];
+
+const MAX_BULK_SELECTION = 50;
+
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const raw = (payload as { message?: string | string[] }).message;
+    if (Array.isArray(raw)) return raw.join(', ');
+    if (typeof raw === 'string' && raw.trim()) return raw;
+  }
+  return fallback;
+}
 
 function isJobBulkEligible(job: JobRecord): boolean {
   return job.archivedAt === null && job.status !== 'COMPLETED';
@@ -59,42 +90,66 @@ function isJobBulkEligible(job: JobRecord): boolean {
 export function JobsListClient({
   role,
   businessTimezone,
+  defaultExportDate,
   initialBulkMode = false,
-}: JobsListClientProps) {
+  initialStatus = '',
+  initialTechnicianId = '',
+}: {
+  role: UserRole;
+  businessTimezone: string;
+  defaultExportDate?: string;
+  initialBulkMode?: boolean;
+  initialStatus?: '' | JobStatus;
+  initialTechnicianId?: string;
+}) {
+  const fallbackExportDate = useMemo(() => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: businessTimezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (t: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === t)?.value ?? '01';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  }, [businessTimezone]);
   const isDispatcher = role === 'DISPATCHER';
 
-  // Pagination & query filter/sort state
   const [page, setPage] = useState(1);
-  const [includeArchived, setIncludeArchived] = useState(false);
   const [searchInput, setSearchInput] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'' | JobStatus>('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | JobStatus>(
+    initialStatus,
+  );
   const [priorityFilter, setPriorityFilter] = useState<'' | JobPriority>('');
-  const [technicianFilter, setTechnicianFilter] = useState('');
-  const [scheduledDateFrom, setScheduledDateFrom] = useState('');
-  const [scheduledDateTo, setScheduledDateTo] = useState('');
+  const [technicianIdFilter, setTechnicianIdFilter] =
+    useState(initialTechnicianId);
+  const [scheduledFrom, setScheduledFrom] = useState('');
+  const [scheduledTo, setScheduledTo] = useState('');
   const [sortBy, setSortBy] = useState<JobSortField>('scheduledStartAt');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
+  const [includeArchived, setIncludeArchived] = useState(false);
 
-  // Jobs list data & request status
-  const [jobsData, setJobsData] = useState<PaginatedJobsResponse | null>(null);
+  const [jobsData, setJobsData] = useState<PaginatedJobsResponse | null>(
+    null,
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [confirmArchiveJob, setConfirmArchiveJob] = useState<{
+    job: JobRecord;
+    action: 'archive' | 'restore';
+  } | null>(null);
   const [managingJob, setManagingJob] = useState<JobRecord | null>(null);
 
-  // Technicians directory for filter + bulk dispatch selector
   const [technicians, setTechnicians] = useState<ActiveTechnicianSummary[]>([]);
   const [isLoadingTechs, setIsLoadingTechs] = useState(false);
   const [techLoadError, setTechLoadError] = useState<string | null>(null);
-
-  // Bulk selection & outcome state
   const [selectedJobsMap, setSelectedJobsMap] = useState<
     Record<string, JobRecord>
   >({});
-  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
-  const [bulkTechnicianId, setBulkTechnicianId] = useState('');
+  const [bulkTechId, setBulkTechId] = useState('');
   const [showBulkConfirm, setShowBulkConfirm] = useState(false);
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [bulkSubmitError, setBulkSubmitError] = useState<string | null>(null);
@@ -105,55 +160,38 @@ export function JobsListClient({
     Record<string, string>
   >({});
 
-  // Request-sequencing guards so stale responses never overwrite newer queries
-  const latestRequestIdRef = useRef(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
 
-  const dateRangeValidationError =
-    scheduledDateFrom &&
-    scheduledDateTo &&
-    scheduledDateFrom > scheduledDateTo
-      ? 'Scheduled "From" date cannot be later than "To" date.'
-      : null;
-
-  // Debounce search text (~300 ms) and reset to page 1 when debounced text changes
   useEffect(() => {
     const trimmed = searchInput.trim();
-    const timer = setTimeout(() => {
-      setDebouncedSearch((prev) => {
-        if (prev !== trimmed) {
-          setPage(1);
-          return trimmed;
-        }
-        return prev;
-      });
-    }, 300);
-
-    return () => clearTimeout(timer);
-  }, [searchInput]);
-
-  const loadTechnicians = useCallback(async () => {
-    if (!isDispatcher) {
+    if (trimmed === debouncedQuery) {
       return;
     }
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setDebouncedQuery(trimmed);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, debouncedQuery]);
+
+  const loadTechnicians = useCallback(async () => {
+    if (!isDispatcher) return;
     setIsLoadingTechs(true);
     setTechLoadError(null);
     try {
-      const response = await fetch('/api/technicians', { cache: 'no-store' });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        throw new Error(
-          extractErrorMessage(body, 'Failed to load active technicians'),
+      const res = await fetch('/api/technicians', { cache: 'no-store' });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as unknown;
+        setTechLoadError(
+          extractErrorMessage(payload, 'Unable to load active technicians.'),
         );
+        return;
       }
-      const list = (await response.json()) as ActiveTechnicianSummary[];
-      setTechnicians(list);
-    } catch (error) {
-      setTechLoadError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load active technicians',
-      );
+      const data = (await res.json()) as ActiveTechnicianSummary[];
+      setTechnicians(data);
+    } catch {
+      setTechLoadError('Network error while loading active technicians.');
     } finally {
       setIsLoadingTechs(false);
     }
@@ -163,17 +201,34 @@ export function JobsListClient({
     void loadTechnicians();
   }, [loadTechnicians]);
 
+  const dateRangeValidationError =
+    scheduledFrom && scheduledTo && scheduledFrom > scheduledTo
+      ? 'Scheduled From cannot be after Scheduled To.'
+      : null;
+
+  const hasActiveFilters = Boolean(
+    searchInput.trim() ||
+      statusFilter ||
+      priorityFilter ||
+      technicianIdFilter ||
+      scheduledFrom ||
+      scheduledTo ||
+      includeArchived ||
+      sortBy !== 'scheduledStartAt' ||
+      sortOrder !== 'asc',
+  );
+
   const loadJobs = useCallback(async () => {
     if (dateRangeValidationError) {
-      setIsLoading(false);
       setErrorMessage(dateRangeValidationError);
+      setIsLoading(false);
       return;
     }
 
-    const requestId = ++latestRequestIdRef.current;
-    abortControllerRef.current?.abort();
+    activeAbortRef.current?.abort();
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    activeAbortRef.current = controller;
+    const requestId = ++requestIdRef.current;
 
     setIsLoading(true);
     setErrorMessage(null);
@@ -181,7 +236,7 @@ export function JobsListClient({
     try {
       const params = new URLSearchParams({
         page: String(page),
-        pageSize: String(DEFAULT_PAGE_SIZE),
+        pageSize: '10',
         sortBy,
         sortOrder,
       });
@@ -189,47 +244,32 @@ export function JobsListClient({
       if (isDispatcher && includeArchived) {
         params.set('includeArchived', 'true');
       }
-      if (debouncedSearch) {
-        params.set('search', debouncedSearch);
-      }
-      if (statusFilter) {
-        params.set('status', statusFilter);
-      }
-      if (priorityFilter) {
-        params.set('priority', priorityFilter);
-      }
-      if (isDispatcher && technicianFilter) {
-        params.set('technicianId', technicianFilter);
-      }
-      if (scheduledDateFrom) {
-        params.set('scheduledDateFrom', scheduledDateFrom);
-      }
-      if (scheduledDateTo) {
-        params.set('scheduledDateTo', scheduledDateTo);
-      }
+      if (debouncedQuery) params.set('search', debouncedQuery);
+      if (statusFilter) params.set('status', statusFilter);
+      if (priorityFilter) params.set('priority', priorityFilter);
+      if (technicianIdFilter) params.set('technicianId', technicianIdFilter);
+      if (scheduledFrom) params.set('scheduledDateFrom', scheduledFrom);
+      if (scheduledTo) params.set('scheduledDateTo', scheduledTo);
 
       const response = await fetch(`/api/jobs?${params.toString()}`, {
+        method: 'GET',
         cache: 'no-store',
         signal: controller.signal,
       });
 
-      if (requestId !== latestRequestIdRef.current) {
-        return;
-      }
+      const payload = (await response.json().catch(() => null)) as unknown;
+      if (requestId !== requestIdRef.current) return;
 
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        throw new Error(extractErrorMessage(body, 'Failed to load jobs'));
-      }
-
-      const data = (await response.json()) as PaginatedJobsResponse;
-      if (requestId !== latestRequestIdRef.current) {
+        setErrorMessage(
+          extractErrorMessage(payload, 'Unable to load service jobs.'),
+        );
         return;
       }
 
+      const data = payload as PaginatedJobsResponse;
       setJobsData(data);
 
-      // Update any selected jobs present on this page (and drop any that became archived/completed)
       setSelectedJobsMap((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -246,54 +286,99 @@ export function JobsListClient({
         }
         return changed ? next : prev;
       });
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.name === 'AbortError'
-      ) {
-        return;
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        setErrorMessage('Network error while loading jobs.');
       }
-      if (requestId !== latestRequestIdRef.current) {
-        return;
-      }
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Unable to load jobs',
-      );
     } finally {
-      if (requestId === latestRequestIdRef.current) {
+      if (requestId === requestIdRef.current) {
         setIsLoading(false);
       }
     }
   }, [
-    page,
-    isDispatcher,
+    dateRangeValidationError,
+    debouncedQuery,
     includeArchived,
-    debouncedSearch,
-    statusFilter,
+    isDispatcher,
+    page,
     priorityFilter,
-    technicianFilter,
-    scheduledDateFrom,
-    scheduledDateTo,
+    scheduledFrom,
+    scheduledTo,
     sortBy,
     sortOrder,
-    dateRangeValidationError,
+    statusFilter,
+    technicianIdFilter,
   ]);
 
   useEffect(() => {
     void loadJobs();
     return () => {
-      abortControllerRef.current?.abort();
+      activeAbortRef.current?.abort();
     };
   }, [loadJobs]);
 
-  const jobs = useMemo(() => jobsData?.data ?? [], [jobsData]);
+  const executeArchiveToggle = async (
+    job: JobRecord,
+    action: 'archive' | 'restore',
+  ) => {
+    setActionError(null);
+    setBusyJobId(job.id);
+    try {
+      const response = await fetch(`/api/jobs/${job.id}/${action}`, {
+        method: 'POST',
+      });
+      const payload = (await response.json().catch(() => null)) as unknown;
+      if (!response.ok) {
+        setActionError(
+          extractErrorMessage(payload, `Unable to ${action} job.`),
+        );
+        setConfirmArchiveJob(null);
+        return;
+      }
+
+      if (action === 'archive') {
+        setSelectedJobsMap((prev) => {
+          if (!prev[job.id]) return prev;
+          const next = { ...prev };
+          delete next[job.id];
+          return next;
+        });
+      }
+
+      notifyLateAlertsChanged();
+      setConfirmArchiveJob(null);
+      toast.success(
+        action === 'archive'
+          ? `Archived ${job.customerName}.`
+          : `Restored ${job.customerName}.`,
+      );
+      await loadJobs();
+    } catch {
+      setActionError(`Network error while attempting to ${action} job.`);
+      setConfirmArchiveJob(null);
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleClearAllFilters = () => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    setStatusFilter('');
+    setPriorityFilter('');
+    setTechnicianIdFilter('');
+    setScheduledFrom('');
+    setScheduledTo('');
+    setSortBy('scheduledStartAt');
+    setSortOrder('asc');
+    setIncludeArchived(false);
+    setPage(1);
+    setErrorMessage(null);
+  };
+
+  const jobs = useMemo(() => jobsData?.data ?? [], [jobsData?.data]);
   const total = jobsData?.meta.total ?? 0;
   const totalPages = jobsData?.meta.totalPages ?? 0;
-
-  const visibleEligibleJobs = useMemo(
-    () => jobs.filter((job) => isJobBulkEligible(job)),
-    [jobs],
-  );
 
   const selectedJobsList = useMemo(
     () => Object.values(selectedJobsMap),
@@ -301,119 +386,86 @@ export function JobsListClient({
   );
   const selectedCount = selectedJobsList.length;
 
+  const visibleEligibleJobs = useMemo(
+    () => jobs.filter(isJobBulkEligible),
+    [jobs],
+  );
+
   const allVisibleEligibleSelected =
     visibleEligibleJobs.length > 0 &&
     visibleEligibleJobs.every((job) => Boolean(selectedJobsMap[job.id]));
 
-  const hasActiveFilters =
-    searchInput.trim().length > 0 ||
-    statusFilter !== '' ||
-    priorityFilter !== '' ||
-    technicianFilter !== '' ||
-    scheduledDateFrom !== '' ||
-    scheduledDateTo !== '' ||
-    includeArchived ||
-    sortBy !== 'scheduledStartAt' ||
-    sortOrder !== 'asc';
-
-  function handleClearAllFilters() {
-    setSearchInput('');
-    setDebouncedSearch('');
-    setStatusFilter('');
-    setPriorityFilter('');
-    setTechnicianFilter('');
-    setScheduledDateFrom('');
-    setScheduledDateTo('');
-    setIncludeArchived(false);
-    setSortBy('scheduledStartAt');
-    setSortOrder('asc');
-    setPage(1);
-  }
-
-  function toggleJobSelection(job: JobRecord) {
-    if (!isJobBulkEligible(job)) {
-      return;
-    }
-    setSelectionNotice(null);
-
+  const toggleJobSelection = (job: JobRecord) => {
+    if (!isJobBulkEligible(job)) return;
+    setBulkSubmitError(null);
     setSelectedJobsMap((prev) => {
       if (prev[job.id]) {
         const next = { ...prev };
         delete next[job.id];
         return next;
       }
-
       if (Object.keys(prev).length >= MAX_BULK_SELECTION) {
-        setSelectionNotice(
-          `Maximum ${MAX_BULK_SELECTION} jobs can be selected for bulk dispatch.`,
+        setBulkSubmitError(
+          `Maximum ${MAX_BULK_SELECTION} jobs can be selected per bulk assignment batch.`,
         );
         return prev;
       }
-
-      return {
-        ...prev,
-        [job.id]: job,
-      };
+      return { ...prev, [job.id]: job };
     });
-  }
+  };
 
-  function handleToggleSelectAllVisible() {
-    if (visibleEligibleJobs.length === 0) {
-      return;
-    }
-    setSelectionNotice(null);
-
-    setSelectedJobsMap((prev) => {
-      const next = { ...prev };
-
-      if (allVisibleEligibleSelected) {
+  const handleToggleSelectAllVisible = () => {
+    setBulkSubmitError(null);
+    if (allVisibleEligibleSelected) {
+      setSelectedJobsMap((prev) => {
+        const next = { ...prev };
         for (const job of visibleEligibleJobs) {
           delete next[job.id];
         }
         return next;
-      }
-
-      let capped = false;
-      for (const job of visibleEligibleJobs) {
-        if (next[job.id]) {
-          continue;
-        }
-        if (Object.keys(next).length >= MAX_BULK_SELECTION) {
-          capped = true;
-          break;
-        }
-        next[job.id] = job;
-      }
-
-      if (capped) {
-        setSelectionNotice(
-          `Selection capped at ${MAX_BULK_SELECTION} jobs maximum.`,
-        );
-      }
-
-      return next;
-    });
-  }
-
-  function handleClearSelection() {
-    setSelectedJobsMap({});
-    setSelectionNotice(null);
-    setShowBulkConfirm(false);
-  }
-
-  async function handleConfirmBulkAssign() {
-    if (selectedCount === 0 || !bulkTechnicianId || isBulkSubmitting) {
+      });
       return;
     }
 
-    setBulkSubmitError(null);
-    setBulkOutcome(null);
-    setIsBulkSubmitting(true);
+    setSelectedJobsMap((prev) => {
+      const next = { ...prev };
+      let added = 0;
+      let limitHit = false;
+      for (const job of visibleEligibleJobs) {
+        if (next[job.id]) continue;
+        if (Object.keys(next).length >= MAX_BULK_SELECTION) {
+          limitHit = true;
+          break;
+        }
+        next[job.id] = job;
+        added += 1;
+      }
+      if (limitHit && added === 0) {
+        setBulkSubmitError(
+          `Selection cap of ${MAX_BULK_SELECTION} jobs already reached.`,
+        );
+      } else if (limitHit) {
+        setBulkSubmitError(
+          `Added ${added} jobs up to the ${MAX_BULK_SELECTION}-job batch cap.`,
+        );
+      }
+      return next;
+    });
+  };
 
-    const jobIds = selectedJobsList.map((job) => job.id);
-    const nameMap: Record<string, string> = {};
+  const selectedBulkTechName = useMemo(
+    () => technicians.find((t) => t.id === bulkTechId)?.name ?? '',
+    [technicians, bulkTechId],
+  );
+
+  const handleConfirmBulkAssign = async () => {
+    if (!bulkTechId || selectedCount === 0) return;
+    setIsBulkSubmitting(true);
+    setBulkSubmitError(null);
+
+    const namesSnapshot: Record<string, string> = {};
     for (const job of selectedJobsList) {
-      nameMap[job.id] = job.customerName;
+      namesSnapshot[job.id] = job.customerName;
     }
 
     try {
@@ -421,20 +473,16 @@ export function JobsListClient({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          jobIds,
-          technicianId: bulkTechnicianId,
+          jobIds: selectedJobsList.map((j) => j.id),
+          technicianId: bulkTechId,
         }),
       });
-
-      const body = (await response.json().catch(() => null)) as
-        | BulkAssignResponse
-        | ApiErrorBody
-        | null;
+      const payload = (await response.json().catch(() => null)) as unknown;
 
       if (!response.ok) {
         setBulkSubmitError(
           extractErrorMessage(
-            body as ApiErrorBody | null,
+            payload,
             'Bulk assignment request could not be processed.',
           ),
         );
@@ -442,234 +490,265 @@ export function JobsListClient({
         return;
       }
 
-      const outcome = body as BulkAssignResponse;
-      setOutcomeJobNames(nameMap);
+      const outcome = payload as BulkAssignResponse;
+      setOutcomeJobNames(namesSnapshot);
       setBulkOutcome(outcome);
       setShowBulkConfirm(false);
 
-      // Clear succeeded selections while keeping failed jobs selected for retry
-      const failedIds = new Set(
-        outcome.results
-          .filter((item) => !item.success)
-          .map((item) => item.jobId),
+      const succeededIds = new Set(
+        outcome.results.filter((r) => r.success).map((r) => r.jobId),
       );
       setSelectedJobsMap((prev) => {
         const next: Record<string, JobRecord> = {};
-        for (const [id, record] of Object.entries(prev)) {
-          if (failedIds.has(id)) {
-            next[id] = record;
-          }
+        for (const [id, job] of Object.entries(prev)) {
+          if (!succeededIds.has(id)) next[id] = job;
         }
         return next;
       });
 
-      await loadJobs();
       notifyLateAlertsChanged();
+      if (outcome.summary.failed === 0) {
+        toast.success(
+          `Assigned ${outcome.summary.succeeded} ${outcome.summary.succeeded === 1 ? 'job' : 'jobs'} to ${selectedBulkTechName}.`,
+        );
+      } else {
+        toast.warning(
+          `Bulk assign finished: ${outcome.summary.succeeded} succeeded, ${outcome.summary.failed} failed.`,
+        );
+      }
+      await loadJobs();
     } catch {
       setBulkSubmitError('Network error while executing bulk assignment.');
       setShowBulkConfirm(false);
     } finally {
       setIsBulkSubmitting(false);
     }
-  }
+  };
 
-  async function handleArchiveToggle(
-    job: JobRecord,
-    action: 'archive' | 'restore',
-  ) {
-    setActionError(null);
-    setBusyJobId(job.id);
-
-    try {
-      const response = await fetch(`/api/jobs/${job.id}/${action}`, {
-        method: 'POST',
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; clear: () => void }> = [];
+    if (debouncedQuery) {
+      chips.push({
+        key: 'q',
+        label: `Search: "${debouncedQuery}"`,
+        clear: () => {
+          setSearchInput('');
+          setDebouncedQuery('');
+          setPage(1);
+        },
       });
-
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        throw new Error(
-          extractErrorMessage(body, `Failed to ${action} job`),
-        );
-      }
-
-      if (action === 'archive') {
-        setSelectedJobsMap((prev) => {
-          if (!prev[job.id]) {
-            return prev;
-          }
-          const next = { ...prev };
-          delete next[job.id];
-          return next;
-        });
-      }
-
-      await loadJobs();
-      notifyLateAlertsChanged();
-    } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : `Failed to ${action} job`,
-      );
-    } finally {
-      setBusyJobId(null);
     }
-  }
-
-  const selectedBulkTechName =
-    technicians.find((tech) => tech.id === bulkTechnicianId)?.name ?? '';
-
-  const showBulkBar =
-    isDispatcher &&
-    (initialBulkMode ||
-      selectedCount > 0 ||
-      bulkOutcome !== null ||
-      bulkSubmitError !== null);
+    if (statusFilter) {
+      chips.push({
+        key: 'status',
+        label: `Status: ${STATUS_OPTIONS.find((s) => s.value === statusFilter)?.label ?? statusFilter}`,
+        clear: () => {
+          setStatusFilter('');
+          setPage(1);
+        },
+      });
+    }
+    if (priorityFilter) {
+      chips.push({
+        key: 'priority',
+        label: `Priority: ${priorityFilter}`,
+        clear: () => {
+          setPriorityFilter('');
+          setPage(1);
+        },
+      });
+    }
+    if (technicianIdFilter) {
+      const name =
+        technicians.find((t) => t.id === technicianIdFilter)?.name ??
+        'Technician';
+      chips.push({
+        key: 'tech',
+        label: `Technician: ${name}`,
+        clear: () => {
+          setTechnicianIdFilter('');
+          setPage(1);
+        },
+      });
+    }
+    if (scheduledFrom) {
+      chips.push({
+        key: 'from',
+        label: `From: ${scheduledFrom}`,
+        clear: () => {
+          setScheduledFrom('');
+          setPage(1);
+        },
+      });
+    }
+    if (scheduledTo) {
+      chips.push({
+        key: 'to',
+        label: `To: ${scheduledTo}`,
+        clear: () => {
+          setScheduledTo('');
+          setPage(1);
+        },
+      });
+    }
+    if (includeArchived) {
+      chips.push({
+        key: 'arch',
+        label: 'Including archived',
+        clear: () => {
+          setIncludeArchived(false);
+          setPage(1);
+        },
+      });
+    }
+    return chips;
+  }, [
+    debouncedQuery,
+    includeArchived,
+    priorityFilter,
+    scheduledFrom,
+    scheduledTo,
+    statusFilter,
+    technicianIdFilter,
+    technicians,
+  ]);
 
   return (
     <div className="space-y-5">
-      {/* Page Header */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {initialBulkMode
-              ? 'Bulk Dispatch'
-              : isDispatcher
-                ? 'All Jobs'
-                : 'My Assigned Jobs'}
+          <h1 className="text-2xl font-bold tracking-tight text-[#0B1D3A]">
+            {initialBulkMode ? 'Bulk Dispatch' : 'All Jobs'}
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#475569]">
             {initialBulkMode
-              ? 'Select up to 50 eligible non-archived, non-completed jobs, choose one active technician, and confirm batch assignment.'
-              : isDispatcher
-                ? 'Server-filtered, sorted, and paginated dispatch queue with bulk assignment and CSV export.'
-                : 'Jobs currently assigned to your account.'}
+              ? `Select active service jobs to assign a technician across schedules in ${businessTimezone}.`
+              : `Filter, schedule, and export active dispatch work (${businessTimezone}).`}
           </p>
         </div>
 
         {isDispatcher ? (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {!initialBulkMode ? (
+              <Link
+                href="/bulk-dispatch"
+                className="fsd-interactive-btn inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#DCE6F5] bg-white px-3.5 text-sm font-semibold text-[#0B1D3A] hover:border-[#B6C8E2] hover:bg-[#F5F8FD]"
+              >
+                <Layers className="h-4 w-4 text-[#475569]" aria-hidden="true" />
+                <span>Bulk Dispatch</span>
+              </Link>
+            ) : null}
             <Link
               href="/jobs/new"
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-800"
+              className="fsd-interactive-btn inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 text-sm font-semibold text-white shadow-xs hover:bg-[#1E40AF]"
             >
-              Create Job
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Create Job</span>
             </Link>
           </div>
         ) : null}
       </div>
 
-      {/* Daily CSV Export Bar */}
-      {isDispatcher ? (
-        <section
-          aria-label="Daily Dispatch CSV Export"
-          className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Daily Dispatch Sheet
-            </h2>
-            <p className="text-xs text-slate-500">
-              Download non-archived jobs scheduled for a business-local date.
-            </p>
-          </div>
-          <DailyCsvExportControl businessTimezone={businessTimezone} />
-        </section>
-      ) : null}
-
-      {/* Search, Filters & Sort Toolbar */}
+      {/* Filter Toolbar (now immediately above queue table without CSV pushdown) */}
       <section
         aria-label="Search and filter jobs"
-        className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+        className="fsd-surface space-y-3.5 p-4 sm:p-5"
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="sm:col-span-2">
             <label
-              htmlFor="jobs-search-input"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+              htmlFor="jobs-search"
+              className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
             >
-              Search
+              Search jobs
             </label>
-            <input
-              id="jobs-search-input"
-              type="search"
-              aria-label="Search jobs"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Customer, site address, description, or full UUID..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
-            />
+            <div className="relative mt-1.5">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+                aria-hidden="true"
+              />
+              <Input
+                id="jobs-search"
+                type="search"
+                aria-label="Search jobs"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Customer, site address, work scope, or UUID…"
+                className="pl-9"
+              />
+            </div>
           </div>
 
           <div>
             <label
-              htmlFor="jobs-status-filter"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+              htmlFor="jobs-status"
+              className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
             >
               Status
             </label>
-            <select
-              id="jobs-status-filter"
+            <Select
+              id="jobs-status"
               aria-label="Filter by status"
               value={statusFilter}
-              onChange={(event) => {
-                setStatusFilter(event.target.value as '' | JobStatus);
+              onChange={(e) => {
                 setPage(1);
+                setStatusFilter(e.target.value as '' | JobStatus);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+              wrapperClassName="mt-1.5"
             >
-              <option value="">All statuses</option>
-              {JOB_STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
+              {STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
             <label
-              htmlFor="jobs-priority-filter"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+              htmlFor="jobs-priority"
+              className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
             >
               Priority
             </label>
-            <select
-              id="jobs-priority-filter"
+            <Select
+              id="jobs-priority"
               aria-label="Filter by priority"
               value={priorityFilter}
-              onChange={(event) => {
-                setPriorityFilter(event.target.value as '' | JobPriority);
+              onChange={(e) => {
                 setPage(1);
+                setPriorityFilter(e.target.value as '' | JobPriority);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+              wrapperClassName="mt-1.5"
             >
-              <option value="">All priorities</option>
-              {JOB_PRIORITY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
+              {PRIORITY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {isDispatcher ? (
             <div>
               <label
-                htmlFor="jobs-tech-filter"
-                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+                htmlFor="jobs-technician"
+                className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
               >
-                Assigned Technician
+                Assigned technician
               </label>
-              <select
-                id="jobs-tech-filter"
+              <Select
+                id="jobs-technician"
                 aria-label="Filter by technician"
-                value={technicianFilter}
-                onChange={(event) => {
-                  setTechnicianFilter(event.target.value);
+                value={technicianIdFilter}
+                onChange={(e) => {
                   setPage(1);
+                  setTechnicianIdFilter(e.target.value);
                 }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+                wrapperClassName="mt-1.5"
               >
                 <option value="">All technicians</option>
                 {technicians.map((tech) => (
@@ -677,262 +756,281 @@ export function JobsListClient({
                     {tech.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           ) : null}
 
           <div>
             <label
-              htmlFor="jobs-date-from"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+              htmlFor="jobs-from"
+              className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
             >
-              Scheduled From ({businessTimezone})
+              From date
             </label>
-            <input
-              id="jobs-date-from"
+            <Input
+              id="jobs-from"
+              aria-label="Scheduled from"
               type="date"
-              aria-label="Scheduled from date"
-              value={scheduledDateFrom}
-              onChange={(event) => {
-                setScheduledDateFrom(event.target.value);
+              value={scheduledFrom}
+              onChange={(e) => {
                 setPage(1);
+                setScheduledFrom(e.target.value);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+              className="mt-1.5"
             />
           </div>
 
           <div>
             <label
-              htmlFor="jobs-date-to"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+              htmlFor="jobs-to"
+              className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
             >
-              Scheduled To ({businessTimezone})
+              To date
             </label>
-            <input
-              id="jobs-date-to"
+            <Input
+              id="jobs-to"
+              aria-label="Scheduled to"
               type="date"
-              aria-label="Scheduled to date"
-              value={scheduledDateTo}
-              onChange={(event) => {
-                setScheduledDateTo(event.target.value);
+              value={scheduledTo}
+              onChange={(e) => {
                 setPage(1);
+                setScheduledTo(e.target.value);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+              className="mt-1.5"
             />
           </div>
 
           <div>
             <label
               htmlFor="jobs-sort-by"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+              className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
             >
-              Sort By
+              Sort by
             </label>
-            <select
+            <Select
               id="jobs-sort-by"
               aria-label="Sort by"
               value={sortBy}
-              onChange={(event) => {
-                setSortBy(event.target.value as JobSortField);
+              onChange={(e) => {
                 setPage(1);
+                setSortBy(e.target.value as JobSortField);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+              wrapperClassName="mt-1.5"
             >
-              {SORT_FIELD_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
+              {SORT_BY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
             <label
               htmlFor="jobs-sort-order"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+              className="block whitespace-nowrap text-xs font-semibold text-[#334155]"
             >
               Direction
             </label>
-            <select
+            <Select
               id="jobs-sort-order"
               aria-label="Sort direction"
               value={sortOrder}
-              onChange={(event) => {
-                setSortOrder(event.target.value as SortOrder);
+              onChange={(e) => {
                 setPage(1);
+                setSortOrder(e.target.value as SortOrder);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+              wrapperClassName="mt-1.5"
             >
               <option value="asc">Ascending</option>
               <option value="desc">Descending</option>
-            </select>
+            </Select>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DCE6F5] pt-3">
+          <div className="flex flex-wrap items-center gap-2">
             {isDispatcher ? (
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#DCE6F5] bg-[#F5F8FD] px-3 py-1.5 text-xs font-semibold text-[#334155] select-none hover:bg-[#E8EFFA]">
                 <input
                   type="checkbox"
                   checked={includeArchived}
                   onChange={(e) => {
-                    setIncludeArchived(e.target.checked);
                     setPage(1);
+                    setIncludeArchived(e.target.checked);
                   }}
-                  className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-600"
+                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8]"
                 />
                 <span>Include archived</span>
               </label>
             ) : null}
+
+            {activeFilterChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.clear}
+                className="inline-flex items-center gap-1 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+              >
+                <span>{chip.label}</span>
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            ))}
           </div>
 
-          <button
-            type="button"
-            onClick={handleClearAllFilters}
+          <Button
+            variant="secondary"
+            size="xs"
             disabled={!hasActiveFilters}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={handleClearAllFilters}
           >
-            Clear all filters
-          </button>
+            <FilterX className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Clear all filters</span>
+          </Button>
         </div>
       </section>
 
-      {/* Bulk Dispatch Action Bar */}
-      {showBulkBar ? (
+      {/* Bulk Assignment Control Bar */}
+      {isDispatcher &&
+      (initialBulkMode ||
+        selectedCount > 0 ||
+        bulkOutcome !== null ||
+        bulkSubmitError !== null) ? (
         <section
           aria-label="Bulk technician assignment"
           data-testid="bulk-dispatch-bar"
-          className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/70 p-4 shadow-sm"
+          className="space-y-3 rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF]/65 p-4 sm:p-5"
         >
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="space-y-1">
+            <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-bold text-[#0B1D3A]">
                   Bulk Technician Assignment
                 </h2>
                 <span
                   data-testid="bulk-selection-count"
-                  className="rounded-full bg-sky-700 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums"
+                  className="tabular-nums rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-mono text-xs font-semibold text-white"
                 >
                   {selectedCount} / {MAX_BULK_SELECTION} selected
                 </span>
               </div>
-              <p className="text-xs text-slate-600">
-                Select eligible active jobs below (archived and completed jobs
-                cannot be selected). Each job is scheduled independently.
+              <p className="mt-1 text-xs text-[#475569]">
+                Select eligible active jobs below (completed and archived jobs
+                cannot be bulk assigned).
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               {techLoadError ? (
-                <div className="flex items-center gap-2 text-xs text-rose-700">
+                <div className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-white px-2.5 py-1.5 text-xs text-[#B91C1C]">
                   <span>{techLoadError}</span>
-                  <button
-                    type="button"
+                  <Button
+                    variant="dangerOutline"
+                    size="xs"
                     onClick={() => void loadTechnicians()}
-                    className="rounded border border-rose-300 bg-white px-2 py-1 font-semibold text-rose-800 hover:bg-rose-100"
+                    className="bg-white"
                   >
                     Retry
-                  </button>
+                  </Button>
                 </div>
               ) : (
-                <select
-                  aria-label="Select technician for bulk assignment"
-                  value={bulkTechnicianId}
-                  disabled={isLoadingTechs || isBulkSubmitting}
-                  onChange={(event) => {
-                    setBulkTechnicianId(event.target.value);
-                    setBulkSubmitError(null);
-                  }}
-                  className="min-w-[210px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600 disabled:opacity-60"
-                >
-                  <option value="">
-                    {isLoadingTechs
-                      ? 'Loading technicians...'
-                      : 'Choose active technician...'}
-                  </option>
-                  {technicians.map((tech) => (
-                    <option key={tech.id} value={tech.id}>
-                      {tech.name}
+                <div className="min-w-[220px]">
+                  <Select
+                    aria-label="Select technician for bulk assignment"
+                    value={bulkTechId}
+                    disabled={isLoadingTechs || isBulkSubmitting}
+                    onChange={(e) => {
+                      setBulkTechId(e.target.value);
+                      setBulkSubmitError(null);
+                    }}
+                    className="h-9 text-xs"
+                  >
+                    <option value="">
+                      {isLoadingTechs
+                        ? 'Loading technicians…'
+                        : 'Choose active technician…'}
                     </option>
-                  ))}
-                </select>
+                    {technicians.map((tech) => (
+                      <option key={tech.id} value={tech.id}>
+                        {tech.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
               )}
 
-              <button
-                type="button"
-                disabled={
-                  selectedCount === 0 || !bulkTechnicianId || isBulkSubmitting
-                }
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={isBulkSubmitting || selectedCount === 0 || !bulkTechId}
                 onClick={() => {
                   setBulkSubmitError(null);
                   setShowBulkConfirm(true);
                 }}
-                className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-9"
               >
-                {isBulkSubmitting ? 'Assigning...' : 'Bulk Assign Selected'}
-              </button>
+                <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Bulk Assign Selected</span>
+              </Button>
 
-              <button
-                type="button"
-                disabled={selectedCount === 0 || isBulkSubmitting}
-                onClick={handleClearSelection}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Clear selection
-              </button>
+              {selectedCount > 0 ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isBulkSubmitting}
+                  onClick={() => {
+                    setSelectedJobsMap({});
+                    setBulkSubmitError(null);
+                    setShowBulkConfirm(false);
+                  }}
+                  className="h-9"
+                >
+                  Clear selection
+                </Button>
+              ) : null}
             </div>
           </div>
-
-          {selectionNotice ? (
-            <p
-              role="status"
-              className="text-xs font-medium text-amber-800"
-            >
-              {selectionNotice}
-            </p>
-          ) : null}
 
           {bulkSubmitError ? (
             <div
               role="alert"
-              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800"
+              className="flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-semibold text-[#B91C1C]"
             >
-              {bulkSubmitError}
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{bulkSubmitError}</span>
             </div>
           ) : null}
 
           {bulkOutcome ? (
             <div
               data-testid="bulk-assign-results"
-              className="space-y-3 rounded-lg border border-slate-200 bg-white p-4"
+              className="space-y-3 rounded-xl border border-[#DCE6F5] bg-white p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-semibold text-slate-900">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-bold text-[#0B1D3A]">
                     Bulk Assignment Results:
                   </span>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                  <span className="tabular-nums rounded-md bg-[#F5F8FD] px-2 py-0.5 font-semibold text-[#334155]">
                     Total {bulkOutcome.summary.total}
                   </span>
-                  <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                  <span className="tabular-nums rounded-md bg-[#DCFCE7] px-2 py-0.5 font-semibold text-[#15803D]">
                     Succeeded {bulkOutcome.summary.succeeded}
                   </span>
-                  <span className="rounded bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800">
+                  <span className="tabular-nums rounded-md bg-[#FEE2E2] px-2 py-0.5 font-semibold text-[#B91C1C]">
                     Failed {bulkOutcome.summary.failed}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setBulkOutcome(null)}
-                  className="text-xs font-medium text-slate-500 hover:text-slate-800"
+                  className="text-xs font-semibold text-[#64748B] hover:text-[#0B1D3A]"
                 >
                   Dismiss results
                 </button>
               </div>
 
-              <ul className="divide-y divide-slate-100 text-xs">
+              <ul className="divide-y divide-[#E8EFFA] text-xs">
                 {bulkOutcome.results.map((item) => (
                   <li
                     key={item.jobId}
@@ -941,29 +1039,35 @@ export function JobsListClient({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`rounded px-2 py-0.5 font-semibold ${
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold',
                           item.success
-                            ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
-                            : 'bg-rose-50 text-rose-800 ring-1 ring-rose-200'
-                        }`}
+                            ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
+                            : 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]',
+                        )}
                       >
+                        {item.success ? (
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                        )}
                         {item.success ? 'Succeeded' : item.code || 'Failed'}
                       </span>
                       <Link
                         href={`/jobs/${item.jobId}`}
-                        className="font-mono font-semibold text-sky-700 hover:underline"
+                        className="font-mono font-semibold text-[#1D4ED8] hover:underline"
                       >
                         {shortJobRef(item.jobId)}
                       </Link>
                       {outcomeJobNames[item.jobId] ? (
-                        <span className="font-medium text-slate-800">
+                        <span className="font-semibold text-[#0B1D3A]">
                           {outcomeJobNames[item.jobId]}
                         </span>
                       ) : null}
                     </div>
                     <span
                       className={
-                        item.success ? 'text-emerald-800' : 'text-rose-800'
+                        item.success ? 'text-[#15803D]' : 'text-[#B91C1C]'
                       }
                     >
                       {item.message}
@@ -979,334 +1083,463 @@ export function JobsListClient({
       {actionError ? (
         <div
           role="alert"
-          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+          className="fsd-surface flex items-center gap-2 border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
         >
-          {actionError}
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{actionError}</span>
         </div>
       ) : null}
 
-      {/* Jobs Table */}
-      {isLoading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Loading jobs...
+      {/* Jobs Listing */}
+      {isLoading && !jobsData ? (
+        <div className="fsd-surface space-y-3 p-6" aria-busy="true">
+          {[1, 2, 3, 4].map((n) => (
+            <Skeleton key={n} className="h-14 w-full rounded-xl" />
+          ))}
         </div>
       ) : errorMessage ? (
         <div
           role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800"
+          className="fsd-surface border-[#FECACA] bg-[#FEF2F2] p-6 text-sm text-[#B91C1C]"
         >
-          <p className="font-medium">{errorMessage}</p>
+          <p className="font-semibold">{errorMessage}</p>
           {!dateRangeValidationError ? (
-            <button
-              type="button"
+            <Button
+              variant="dangerOutline"
+              size="sm"
               onClick={() => void loadJobs()}
-              className="mt-3 rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+              className="mt-3 bg-white"
             >
               Retry
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : jobs.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-base font-semibold text-slate-800">
+        <div className="fsd-surface flex flex-col items-center p-10 text-center">
+          {hasActiveFilters ? <EmptyFilterIllustration /> : <NoJobsIllustration />}
+          <p className="mt-4 font-display text-base font-bold text-[#0B1D3A]">
             No jobs found
           </p>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 max-w-md text-sm text-[#475569]">
             {hasActiveFilters
               ? 'No jobs match your active search or filter criteria.'
               : isDispatcher
-                ? 'No active jobs in the queue. Create a job or enable "Include archived".'
+                ? 'No active jobs in the queue. Create a new job or enable "Include archived".'
                 : 'You do not have any jobs assigned yet.'}
           </p>
           {hasActiveFilters ? (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={handleClearAllFilters}
-              className="mt-4 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              className="mt-4"
             >
               Clear all filters
-            </button>
+            </Button>
+          ) : isDispatcher ? (
+            <Link
+              href="/jobs/new"
+              className="fsd-interactive-btn mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Create Job</span>
+            </Link>
           ) : null}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  {isDispatcher ? (
-                    <th className="w-10 px-3 py-3">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all visible eligible jobs"
-                        checked={allVisibleEligibleSelected}
-                        disabled={visibleEligibleJobs.length === 0 || isBulkSubmitting}
-                        onChange={handleToggleSelectAllVisible}
-                        className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-600 disabled:opacity-40"
-                      />
-                    </th>
-                  ) : null}
-                  <th className="px-4 py-3">Ref</th>
-                  <th className="px-4 py-3">Customer & Site</th>
-                  <th className="px-4 py-3">Scheduled ({businessTimezone})</th>
-                  <th className="px-4 py-3">Duration</th>
-                  <th className="px-4 py-3">Priority</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Technicians</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {jobs.map((job) => {
-                  const isBusy = busyJobId === job.id;
-                  const isArchived = job.archivedAt !== null;
-                  const canEdit = isDispatcher && !isArchived;
-                  const eligible = isJobBulkEligible(job);
-                  const isSelected = Boolean(selectedJobsMap[job.id]);
+        <div className="space-y-3">
+          {isDispatcher && visibleEligibleJobs.length > 0 ? (
+            <div className="flex items-center justify-between rounded-xl border border-[#DCE6F5] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#334155] xl:hidden">
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={allVisibleEligibleSelected}
+                  disabled={isBulkSubmitting}
+                  onChange={handleToggleSelectAllVisible}
+                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#1D4ED8]"
+                />
+                <span>Select all visible eligible</span>
+              </label>
+              <span className="tabular-nums text-[#64748B]">
+                {total} total
+              </span>
+            </div>
+          ) : null}
 
-                  return (
-                    <tr
-                      key={job.id}
-                      className={
-                        isSelected
-                          ? 'bg-sky-50/60'
-                          : isArchived
-                            ? 'bg-slate-50/70'
-                            : 'hover:bg-slate-50'
-                      }
-                    >
-                      {isDispatcher ? (
-                        <td className="px-3 py-3">
-                          {eligible ? (
-                            <input
-                              type="checkbox"
-                              aria-label={`Select job ${shortJobRef(job.id)} ${job.customerName}`}
-                              checked={isSelected}
-                              disabled={isBulkSubmitting}
-                              onChange={() => toggleJobSelection(job)}
-                              className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-600"
-                            />
-                          ) : (
+          <div className="xl:overflow-hidden xl:rounded-2xl xl:border xl:border-[#DCE6F5] xl:bg-white">
+            <div className="xl:overflow-x-auto">
+              <table className="block w-full text-sm xl:table xl:divide-y xl:divide-[#E8EFFA]">
+                <thead className="hidden bg-[#F5F8FD] text-left text-xs font-semibold text-[#475569] xl:table-header-group">
+                  <tr>
+                    {isDispatcher ? (
+                      <th className="w-10 px-2.5 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible eligible jobs"
+                          checked={allVisibleEligibleSelected}
+                          disabled={
+                            visibleEligibleJobs.length === 0 || isBulkSubmitting
+                          }
+                          onChange={handleToggleSelectAllVisible}
+                          className="h-4 w-4 rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8] disabled:opacity-40"
+                        />
+                      </th>
+                    ) : null}
+                    <th className="px-2.5 py-3">Customer & Ref</th>
+                    <th className="px-2.5 py-3">Scheduled</th>
+                    <th className="px-2.5 py-3">Priority</th>
+                    <th className="px-2.5 py-3">Status</th>
+                    <th className="px-2.5 py-3">Technicians</th>
+                    <th className="px-3 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="block space-y-3 xl:table-row-group xl:space-y-0 xl:divide-y xl:divide-[#E8EFFA]">
+                  {jobs.map((job) => {
+                    const isBusy = busyJobId === job.id;
+                    const isArchived = job.archivedAt !== null;
+                    const canEdit = isDispatcher && !isArchived;
+                    const eligible = isJobBulkEligible(job);
+                    const isSelected = Boolean(selectedJobsMap[job.id]);
+
+                    return (
+                      <tr
+                        key={job.id}
+                        className={cn(
+                          'block rounded-2xl border border-[#DCE6F5] bg-white p-4 transition-colors xl:table-row xl:rounded-none xl:border-0 xl:p-0',
+                          isSelected
+                            ? 'border-[#1D4ED8] bg-[#EFF6FF]/60'
+                            : isArchived
+                              ? 'bg-[#F5F8FD]'
+                              : 'xl:hover:bg-[#F5F8FD]',
+                        )}
+                      >
+                        {isDispatcher ? (
+                          <td className="mb-2 block xl:mb-0 xl:table-cell xl:px-2.5 xl:py-3 xl:align-middle">
+                            {eligible ? (
+                              <label className="inline-flex items-center gap-2 xl:block">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Select job ${shortJobRef(job.id)} ${job.customerName}`}
+                                  checked={isSelected}
+                                  disabled={isBulkSubmitting}
+                                  onChange={() => toggleJobSelection(job)}
+                                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#1D4ED8] focus:ring-[#1D4ED8]"
+                                />
+                                <span className="font-mono text-xs font-semibold text-[#475569] xl:hidden">
+                                  {shortJobRef(job.id)}
+                                </span>
+                              </label>
+                            ) : (
+                              <span
+                                title="Archived and completed jobs cannot be bulk assigned"
+                                className="text-xs text-[#CBD5E1]"
+                              >
+                                —
+                              </span>
+                            )}
+                          </td>
+                        ) : null}
+
+                        <td className="block xl:max-w-[220px] xl:table-cell xl:px-2.5 xl:py-3 xl:align-top">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span
-                              title="Archived and completed jobs cannot be bulk assigned"
-                              className="text-xs text-slate-300"
+                              title={job.id}
+                              className={cn(
+                                'font-mono text-[11px] font-semibold text-[#64748B]',
+                                isDispatcher && eligible && 'hidden xl:inline',
+                              )}
                             >
-                              —
+                              {shortJobRef(job.id)}
+                            </span>
+                            {isArchived ? (
+                              <span className="rounded-md border border-[#DCE6F5] bg-[#E8EFFA] px-2 py-0.5 text-[11px] font-semibold text-[#0B1D3A]">
+                                Archived
+                              </span>
+                            ) : null}
+                          </div>
+                          <div
+                            title={job.customerName}
+                            className="overflow-wrap-anywhere mt-0.5 font-semibold text-[#0B1D3A] xl:line-clamp-2"
+                          >
+                            {job.customerName}
+                          </div>
+                          <div
+                            title={job.siteAddress}
+                            className="overflow-wrap-anywhere text-xs text-[#64748B] xl:line-clamp-2"
+                          >
+                            {job.siteAddress}
+                          </div>
+                        </td>
+
+                        <td className="mt-2 block whitespace-nowrap xl:mt-0 xl:table-cell xl:px-2.5 xl:py-3 xl:align-top">
+                          <div className="tabular-nums text-xs font-semibold text-[#0B1D3A]">
+                            {formatDateTimeInBusinessTz(
+                              job.scheduledStartAt,
+                              businessTimezone,
+                            )}
+                          </div>
+                          <div className="tabular-nums mt-0.5 font-mono text-[11px] text-[#64748B]">
+                            {job.estimatedDurationMinutes} min
+                          </div>
+                        </td>
+
+                        <td className="mt-2 inline-block whitespace-nowrap pr-2 align-middle xl:mt-0 xl:table-cell xl:px-2.5 xl:py-3">
+                          <PriorityBadge priority={job.priority} />
+                        </td>
+
+                        <td className="mt-2 inline-block whitespace-nowrap align-middle xl:mt-0 xl:table-cell xl:px-2.5 xl:py-3">
+                          <StatusBadge status={job.status} />
+                        </td>
+
+                        <td className="mt-2.5 block xl:mt-0 xl:max-w-[165px] xl:table-cell xl:px-2.5 xl:py-3 xl:align-middle">
+                          {job.assignedTechnicians.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {job.assignedTechnicians.map((tech) => {
+                                const visual = getTechnicianProfileVisual(
+                                  tech.name,
+                                );
+                                return (
+                                  <span
+                                    key={tech.assignmentId || tech.id}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE6F5] bg-[#F5F8FD] py-0.5 pl-1 pr-2 text-xs font-medium text-[#0B1D3A]"
+                                  >
+                                    <Avatar className="h-5 w-5 border-[#BAE6FD]">
+                                      {visual ? (
+                                        <AvatarImage
+                                          src={visual.avatarUrl}
+                                          alt={tech.name}
+                                        />
+                                      ) : null}
+                                      <AvatarFallback className="text-[11px]">
+                                        {getUserInitials(tech.name)}
+                                      </AvatarFallback>
+                                    </Avatar>
+                                    <span className="truncate">{tech.name}</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[#64748B]">
+                              Unassigned
                             </span>
                           )}
                         </td>
-                      ) : null}
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-medium text-slate-600">
-                        <span title={job.id}>{shortJobRef(job.id)}</span>
-                        {isArchived ? (
-                          <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-slate-700">
-                            Archived
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-slate-900">
-                          {job.customerName}
-                        </div>
-                        <div className="max-w-xs truncate text-xs text-slate-500">
-                          {job.siteAddress}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">
-                        {formatDateTimeInBusinessTz(
-                          job.scheduledStartAt,
-                          businessTimezone,
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                        {job.estimatedDurationMinutes} min
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <PriorityBadge priority={job.priority} />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <StatusBadge status={job.status} />
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {job.assignedTechnicians.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {job.assignedTechnicians.map((tech) => (
-                              <span
-                                key={tech.assignmentId || tech.id}
-                                className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800"
-                              >
-                                {tech.name}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">Unassigned</span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          <Link
-                            href={`/jobs/${job.id}`}
-                            className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            View
-                          </Link>
-                          {isDispatcher &&
-                          !isArchived &&
-                          job.status !== 'COMPLETED' ? (
-                            <button
-                              type="button"
-                              onClick={() => setManagingJob(job)}
-                              className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100"
-                            >
-                              Assign
-                            </button>
-                          ) : null}
-                          {canEdit ? (
+
+                        <td className="mt-3 block border-t border-[#DCE6F5] pt-3 align-middle xl:mt-0 xl:table-cell xl:border-0 xl:px-3 xl:py-3 xl:text-right">
+                          <div className="flex flex-wrap items-center gap-1.5 xl:inline-flex xl:justify-end">
                             <Link
-                              href={`/jobs/${job.id}/edit`}
-                              className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                              href={`/jobs/${job.id}`}
+                              className="inline-flex h-7 items-center rounded-md border border-[#DCE6F5] bg-white px-2 text-xs font-semibold text-[#0B1D3A] hover:border-[#B6C8E2] hover:bg-[#F5F8FD]"
                             >
-                              Edit
+                              View
                             </Link>
-                          ) : null}
-                          {isDispatcher && !isArchived ? (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleArchiveToggle(job, 'archive')
-                              }
-                              className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                            >
-                              {isBusy ? '...' : 'Archive'}
-                            </button>
-                          ) : null}
-                          {isDispatcher && isArchived ? (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleArchiveToggle(job, 'restore')
-                              }
-                              className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                            >
-                              {isBusy ? '...' : 'Restore'}
-                            </button>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            {isDispatcher &&
+                            !isArchived &&
+                            job.status !== 'COMPLETED' ? (
+                              <Button
+                                variant="subtle"
+                                size="xs"
+                                onClick={() => setManagingJob(job)}
+                                className="px-2"
+                              >
+                                Assign
+                              </Button>
+                            ) : null}
+                            {canEdit ? (
+                              <Link
+                                href={`/jobs/${job.id}/edit`}
+                                className="inline-flex h-7 items-center rounded-md border border-[#DCE6F5] bg-white px-2 text-xs font-semibold text-[#0B1D3A] hover:border-[#B6C8E2] hover:bg-[#F5F8FD]"
+                              >
+                                Edit
+                              </Link>
+                            ) : null}
+                            {isDispatcher && !isArchived ? (
+                              <Button
+                                variant="warning"
+                                size="xs"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  setConfirmArchiveJob({ job, action: 'archive' })
+                                }
+                                className="px-2"
+                              >
+                                {isBusy ? '…' : 'Archive'}
+                              </Button>
+                            ) : null}
+                            {isDispatcher && isArchived ? (
+                              <Button
+                                variant="successOutline"
+                                size="xs"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  setConfirmArchiveJob({ job, action: 'restore' })
+                                }
+                                className="px-2"
+                              >
+                                {isBusy ? '…' : 'Restore'}
+                              </Button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-            <div>
-              Total matches: <span className="font-semibold">{total}</span>
+          {/* Pagination Footer */}
+          <div className="fsd-surface flex flex-col gap-2 bg-[#F5F8FD] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
+            <div className="tabular-nums">
+              Total matches:{' '}
+              <span className="font-semibold text-[#0B1D3A]">{total}</span>
               {totalPages > 0 ? (
                 <span className="ml-2">
                   (Page {page} of {totalPages})
                 </span>
               ) : null}
             </div>
+
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={page <= 1 || isLoading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Previous
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={totalPages === 0 || page >= totalPages || isLoading}
                 onClick={() => setPage((p) => p + 1)}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
-              </button>
+              </Button>
             </div>
           </div>
         </div>
       )}
 
+      {/* Daily Dispatch Export Control anchored cleanly beneath queue */}
+      {isDispatcher ? (
+        <DailyCsvExportControl
+          defaultDate={defaultExportDate || fallbackExportDate}
+          businessTimezone={businessTimezone}
+          compact
+        />
+      ) : null}
+
       {/* Bulk Assignment Confirmation Dialog */}
-      {showBulkConfirm ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm bulk technician assignment"
-          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
-        >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-            <h2 className="text-lg font-bold text-slate-900">
-              Confirm Bulk Assignment
-            </h2>
-            <p className="mt-1.5 text-sm text-slate-600">
-              Assign{' '}
-              <span className="font-semibold text-slate-900">
-                {selectedCount} job{selectedCount === 1 ? '' : 's'}
-              </span>{' '}
-              to{' '}
-              <span className="font-semibold text-slate-900">
-                {selectedBulkTechName}
-              </span>
-              ? Each job will be checked independently against existing
-              schedules; overlapping or ineligible jobs will report individual
-              failures without rolling back successful assignments.
-            </p>
+      <ModalDialog
+        open={showBulkConfirm}
+        onOpenChange={(open) => {
+          if (!open && !isBulkSubmitting) setShowBulkConfirm(false);
+        }}
+        ariaLabel="Confirm bulk technician assignment"
+        title="Confirm bulk technician assignment"
+        maxWidthClassName="max-w-lg"
+      >
+        <div className="p-6">
+          <h2 className="text-lg font-bold text-[#0B1D3A]">
+            Confirm Bulk Assignment
+          </h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
+            Assign{' '}
+            <span className="font-semibold text-[#0B1D3A]">
+              {selectedCount} job{selectedCount === 1 ? '' : 's'}
+            </span>{' '}
+            to{' '}
+            <span className="font-semibold text-[#0B1D3A]">
+              {selectedBulkTechName}
+            </span>
+            ? Each job is checked independently against existing schedules;
+            conflicts or ineligible jobs report individually without rolling
+            back successful assignments.
+          </p>
 
-            <ul className="mt-4 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs">
-              {selectedJobsList.map((job) => (
-                <li
-                  key={job.id}
-                  className="flex items-center justify-between gap-2 py-2"
-                >
-                  <div className="min-w-0">
-                    <span className="font-mono font-semibold text-slate-700">
-                      {shortJobRef(job.id)}
-                    </span>{' '}
-                    <span className="font-medium text-slate-900">
-                      {job.customerName}
-                    </span>
-                  </div>
-                  <span className="shrink-0 text-slate-500">
-                    {formatDateTimeInBusinessTz(
-                      job.scheduledStartAt,
-                      businessTimezone,
-                    )}
+          <ul className="mt-4 max-h-56 divide-y divide-[#E8EFFA] overflow-y-auto rounded-xl border border-[#DCE6F5] bg-[#F5F8FD] px-3 text-xs">
+            {selectedJobsList.map((job) => (
+              <li
+                key={job.id}
+                className="flex items-center justify-between gap-2 py-2.5"
+              >
+                <div className="min-w-0">
+                  <span className="font-mono font-semibold text-[#475569]">
+                    {shortJobRef(job.id)}
+                  </span>{' '}
+                  <span className="font-semibold text-[#0B1D3A]">
+                    {job.customerName}
                   </span>
-                </li>
-              ))}
-            </ul>
+                </div>
+                <span className="tabular-nums shrink-0 text-[#64748B]">
+                  {formatDateTimeInBusinessTz(
+                    job.scheduledStartAt,
+                    businessTimezone,
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
 
-            <div className="mt-5 flex justify-end gap-2.5">
-              <button
-                type="button"
-                disabled={isBulkSubmitting}
-                onClick={() => setShowBulkConfirm(false)}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isBulkSubmitting}
-                onClick={() => void handleConfirmBulkAssign()}
-                className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
-              >
-                {isBulkSubmitting
-                  ? 'Assigning...'
-                  : 'Confirm Bulk Assignment'}
-              </button>
-            </div>
+          <div className="mt-5 flex justify-end gap-2.5 border-t border-[#DCE6F5] pt-4">
+            <Button
+              variant="secondary"
+              size="md"
+              disabled={isBulkSubmitting}
+              onClick={() => setShowBulkConfirm(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              disabled={isBulkSubmitting}
+              onClick={() => void handleConfirmBulkAssign()}
+            >
+              {isBulkSubmitting ? 'Assigning…' : 'Confirm Bulk Assignment'}
+            </Button>
           </div>
         </div>
-      ) : null}
+      </ModalDialog>
+
+      {/* Archive / Restore Confirmation Dialog */}
+      <ConfirmActionDialog
+        open={confirmArchiveJob !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmArchiveJob(null);
+        }}
+        title={
+          confirmArchiveJob?.action === 'archive'
+            ? 'Archive Service Job'
+            : 'Restore Service Job'
+        }
+        description={
+          confirmArchiveJob?.action === 'archive'
+            ? `Archiving "${confirmArchiveJob.job.customerName}" removes it from active dispatch queues, KPIs, and running-late alerts until restored.`
+            : `Restoring "${confirmArchiveJob?.job.customerName ?? ''}" returns it to active dispatch queues and KPI counts.`
+        }
+        confirmLabel={
+          confirmArchiveJob?.action === 'archive'
+            ? 'Confirm Archive'
+            : 'Confirm Restore'
+        }
+        tone={confirmArchiveJob?.action === 'archive' ? 'warning' : 'success'}
+        isBusy={
+          confirmArchiveJob !== null && busyJobId === confirmArchiveJob.job.id
+        }
+        onConfirm={() => {
+          if (confirmArchiveJob) {
+            void executeArchiveToggle(
+              confirmArchiveJob.job,
+              confirmArchiveJob.action,
+            );
+          }
+        }}
+      />
 
       {managingJob ? (
         <AssignmentModal
@@ -1326,9 +1559,7 @@ export function JobsListClient({
                 : prev,
             );
             setSelectedJobsMap((prev) => {
-              if (!prev[updatedJob.id]) {
-                return prev;
-              }
+              if (!prev[updatedJob.id]) return prev;
               if (!isJobBulkEligible(updatedJob)) {
                 const next = { ...prev };
                 delete next[updatedJob.id];

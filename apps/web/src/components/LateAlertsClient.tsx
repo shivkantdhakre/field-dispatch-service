@@ -1,337 +1,400 @@
 'use client';
 
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  BellOff,
+  CalendarClock,
+  CheckCircle2,
+  MapPin,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { NoAlertsIllustration } from '@/components/illustrations/DispatchVisuals';
+import {
+  PriorityBadge,
+  StatusBadge,
+  shortJobRef,
+} from '@/components/JobBadges';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { notifyLateAlertsChanged } from '@/lib/alerts-events';
 import { formatScheduledWindow } from '@/lib/datetime';
-import type {
-  ApiErrorBody,
-  DismissLateAlertResponse,
-  LateAlertItem,
-  PaginatedLateAlertsResponse,
-} from '@/lib/types';
-import { extractErrorMessage } from './ConflictAlert';
-import { PriorityBadge, StatusBadge } from './JobBadges';
-
-interface LateAlertsClientProps {
-  businessTimezone: string;
-}
+import type { LateAlertItem, PaginatedLateAlertsResponse } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 const PAGE_SIZE = 15;
 
-function formatOverdueDuration(
-  overdueMinutes: number,
-  overdueSeconds: number,
-): string {
-  if (overdueMinutes < 1) {
-    return overdueSeconds <= 0 ? 'Just now (0m overdue)' : '< 1 min overdue';
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const msg = (payload as { message?: string | string[] }).message;
+    if (Array.isArray(msg)) return msg.join(', ');
+    if (typeof msg === 'string' && msg.trim()) return msg;
   }
-  if (overdueMinutes < 60) {
-    return `${overdueMinutes} min overdue`;
-  }
-  const hours = Math.floor(overdueMinutes / 60);
-  const mins = overdueMinutes % 60;
-  return mins > 0 ? `${hours}h ${mins}m overdue` : `${hours}h overdue`;
+  return fallback;
 }
 
-export function LateAlertsClient({ businessTimezone }: LateAlertsClientProps) {
+function formatOverdueDuration(
+  minutesLate: number,
+  overdueSeconds?: number,
+): string {
+  if (minutesLate < 1) {
+    return typeof overdueSeconds === 'number' && overdueSeconds > 0
+      ? '< 1 min overdue'
+      : 'Just now (0m overdue)';
+  }
+  if (minutesLate < 60) {
+    return `${minutesLate} min overdue`;
+  }
+  const hours = Math.floor(minutesLate / 60);
+  const remainder = minutesLate % 60;
+  return remainder > 0 ? `${hours}h ${remainder}m overdue` : `${hours}h overdue`;
+}
+
+export function LateAlertsClient({
+  businessTimezone,
+}: {
+  businessTimezone: string;
+}) {
   const [page, setPage] = useState(1);
   const [alertsData, setAlertsData] =
     useState<PaginatedLateAlertsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [dismissingJobId, setDismissingJobId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
 
-  const loadAlerts = useCallback(async () => {
+  const abortRef = useRef<AbortController | null>(null);
+
+  const loadAlerts = useCallback(async (targetPage: number) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setIsLoading(true);
     setErrorMessage(null);
 
     try {
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: String(PAGE_SIZE),
-      });
-      const response = await fetch(`/api/late-alerts?${params.toString()}`, {
-        cache: 'no-store',
-      });
+      const response = await fetch(
+        `/api/late-alerts?page=${targetPage}&pageSize=${PAGE_SIZE}`,
+        {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        },
+      );
+      const payload = (await response.json().catch(() => null)) as unknown;
 
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-        throw new Error(
-          extractErrorMessage(body, 'Failed to load running-late alerts'),
+        setErrorMessage(
+          extractErrorMessage(payload, 'Unable to load running-late alerts.'),
         );
+        return;
       }
 
-      const payload = (await response.json()) as PaginatedLateAlertsResponse;
-      if (page > 1 && payload.data.length === 0 && payload.meta.total > 0) {
+      const data = payload as PaginatedLateAlertsResponse;
+      if (targetPage > 1 && data.data.length === 0 && data.meta.total > 0) {
         setPage((prev) => Math.max(1, prev - 1));
         return;
       }
-      setAlertsData(payload);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load running-late alerts',
-      );
+      setAlertsData(data);
+      notifyLateAlertsChanged();
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        setErrorMessage('Network error while loading running-late alerts.');
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [page]);
+  }, []);
 
   useEffect(() => {
-    void loadAlerts();
-  }, [loadAlerts]);
+    void loadAlerts(page);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [loadAlerts, page]);
 
-  async function handleDismiss(alert: LateAlertItem) {
+  const handleDismiss = async (alert: LateAlertItem) => {
     if (dismissingJobId) {
       return;
     }
-
+    setActionError(null);
+    setActionNotice(null);
     setDismissingJobId(alert.jobId);
-    setFeedback(null);
 
     try {
-      const response = await fetch(`/api/late-alerts/${alert.jobId}/dismiss`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scheduleVersion: alert.scheduleVersion }),
-      });
+      const response = await fetch(
+        `/api/late-alerts/${alert.jobId}/dismiss`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scheduleVersion: alert.scheduleVersion }),
+        },
+      );
+      const payload = (await response.json().catch(() => null)) as unknown;
 
-      const body = (await response.json().catch(() => null)) as
-        | DismissLateAlertResponse
-        | ApiErrorBody
-        | null;
-
-      if (response.status === 409) {
+      if (!response.ok) {
         const msg = extractErrorMessage(
-          body as ApiErrorBody | null,
-          'Alert state changed before dismissal. Refreshed latest alerts.',
+          payload,
+          'Unable to dismiss late alert.',
         );
-        setFeedback({ type: 'error', message: msg });
-        await loadAlerts();
-        notifyLateAlertsChanged();
+        setActionError(msg);
+        if (response.status === 409) {
+          await loadAlerts(page);
+        }
         return;
       }
 
-      if (!response.ok) {
-        throw new Error(
-          extractErrorMessage(
-            body as ApiErrorBody | null,
-            'Failed to dismiss late alert',
-          ),
-        );
-      }
+      const message = `Dismissed alert for ${alert.customerName} (Schedule v${alert.scheduleVersion}).`;
+      setActionNotice(message);
+      toast.success(message);
 
       setAlertsData((prev) => {
-        if (!prev) {
-          return prev;
-        }
-        const nextTotal = Math.max(0, prev.meta.total - 1);
+        if (!prev) return prev;
         return {
           ...prev,
-          data: prev.data.filter((item) => item.jobId !== alert.jobId),
+          data: prev.data.filter(
+            (item) =>
+              !(
+                item.jobId === alert.jobId &&
+                item.scheduleVersion === alert.scheduleVersion
+              ),
+          ),
           meta: {
             ...prev.meta,
-            total: nextTotal,
-            totalPages:
-              nextTotal === 0 ? 0 : Math.ceil(nextTotal / prev.meta.pageSize),
+            total: Math.max(0, prev.meta.total - 1),
           },
         };
       });
 
-      setFeedback({
-        type: 'success',
-        message: `Dismissed late alert for ${alert.jobReference} (${alert.customerName}, Schedule v${alert.scheduleVersion}).`,
-      });
       notifyLateAlertsChanged();
-      await loadAlerts();
-    } catch (error) {
-      setFeedback({
-        type: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Unable to dismiss late alert',
-      });
+
+      if (alertsData && alertsData.data.length <= 1 && page > 1) {
+        setPage((prev) => Math.max(1, prev - 1));
+      } else {
+        await loadAlerts(page);
+      }
+    } catch {
+      setActionError('Network error while dismissing late alert.');
     } finally {
       setDismissingJobId(null);
     }
-  }
+  };
 
   const alerts = alertsData?.data ?? [];
   const total = alertsData?.meta.total ?? 0;
   const totalPages = alertsData?.meta.totalPages ?? 0;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl font-extrabold tracking-tight text-[#0B1D3A]">
             Running-Late Alerts
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Non-archived, non-completed jobs whose derived scheduled end time (
-            {businessTimezone}) has passed without a dismissal for the current
-            schedule version.
+          <p className="mt-1 text-sm text-[#475569]">
+            Active jobs past scheduled completion in {businessTimezone} without an
+            active dismissal for their current schedule version.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              notifyLateAlertsChanged();
-              void loadAlerts();
-            }}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="md"
             disabled={isLoading}
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            onClick={() => void loadAlerts(page)}
           >
-            {isLoading ? 'Refreshing...' : 'Refresh'}
-          </button>
-          <Link
-            href="/dashboard"
-            className="rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-          >
-            Dashboard
-          </Link>
+            <RefreshCw
+              className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')}
+              aria-hidden="true"
+            />
+            <span>Refresh</span>
+          </Button>
+          <Button asChild variant="primary" size="md">
+            <Link href="/dashboard">
+              <span>Dashboard</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </Button>
         </div>
       </div>
 
-      {feedback ? (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={`rounded-lg border px-4 py-3 text-sm ${
-            feedback.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
-          }`}
-        >
-          {feedback.message}
-        </div>
+      {actionNotice ? (
+        <Alert variant="success" className="pl-10">
+          <CheckCircle2 className="h-4 w-4 text-[#15803D]" aria-hidden="true" />
+          <AlertDescription className="overflow-wrap-anywhere mt-0 font-medium text-[#15803D]">
+            {actionNotice}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {actionError ? (
+        <Alert variant="destructive" className="pl-10">
+          <AlertTriangle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+          <AlertDescription className="overflow-wrap-anywhere mt-0 font-medium text-[#991B1B]">
+            {actionError}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {isLoading && !alertsData ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Loading late alerts...
+        <div className="space-y-3" aria-busy="true">
+          {[1, 2].map((n) => (
+            <Skeleton
+              key={n}
+              className="h-28 w-full rounded-2xl border border-[#DCE6F5] bg-white"
+            />
+          ))}
         </div>
       ) : errorMessage ? (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-800"
-        >
-          <p className="font-semibold">{errorMessage}</p>
-          <button
-            type="button"
-            onClick={() => void loadAlerts()}
-            className="mt-3 rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
-          >
-            Retry
-          </button>
-        </div>
+        <Alert variant="destructive" className="p-5 pl-11">
+          <AlertTriangle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+          <AlertDescription className="mt-0 flex flex-col gap-3">
+            <span className="font-semibold">{errorMessage}</span>
+            <div>
+              <Button
+                variant="dangerOutline"
+                size="sm"
+                onClick={() => void loadAlerts(page)}
+                className="bg-white"
+              >
+                Retry
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
       ) : alerts.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
-          <p className="text-base font-semibold text-slate-800">
+        <div className="fsd-surface flex flex-col items-center p-10 text-center">
+          <NoAlertsIllustration />
+          <p className="mt-4 font-display text-lg font-extrabold text-[#0B1D3A]">
             No active running-late alerts
           </p>
-          <p className="mt-1 text-sm text-slate-500">
-            All eligible active jobs are within their scheduled windows or have
-            been dismissed for their current schedule version.
+          <p className="mt-1 max-w-md text-sm text-[#475569]">
+            All active jobs are within schedule or dismissed for their current
+            schedule version.
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="space-y-3">
-            {alerts.map((alert) => {
-              const isDismissing = dismissingJobId === alert.jobId;
-              return (
-                <article
-                  key={`${alert.jobId}-v${alert.scheduleVersion}`}
-                  data-testid={`late-alert-card-${alert.jobId}`}
-                  className="flex flex-col gap-4 rounded-xl border border-rose-200 bg-white p-5 shadow-sm sm:flex-row sm:items-start sm:justify-between"
-                >
-                  <div className="min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-slate-600">
-                        {alert.jobReference}
-                      </span>
-                      <PriorityBadge priority={alert.priority} />
-                      <StatusBadge status={alert.status} />
-                      <span className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-800">
+        <div className="space-y-3.5">
+          {alerts.map((alert) => {
+            const isDismissing = dismissingJobId === alert.jobId;
+            return (
+              <article
+                key={`${alert.jobId}-v${alert.scheduleVersion}`}
+                data-testid={`late-alert-card-${alert.jobId}`}
+                className="fsd-surface flex flex-col gap-4 border-[#FECACA] bg-white p-5 sm:flex-row sm:items-start sm:justify-between"
+              >
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-semibold text-[#475569]">
+                      {shortJobRef(alert.jobId)}
+                    </span>
+                    <PriorityBadge priority={alert.priority} />
+                    <StatusBadge status={alert.status} />
+                    <Badge variant="danger" className="tabular-nums">
+                      <AlertTriangle
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
                         {formatOverdueDuration(
                           alert.overdueMinutes,
                           alert.overdueSeconds,
                         )}
                       </span>
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                        Schedule v{alert.scheduleVersion}
-                      </span>
-                    </div>
+                    </Badge>
+                    <Badge variant="default" className="font-mono">
+                      Schedule v{alert.scheduleVersion}
+                    </Badge>
+                  </div>
 
-                    <div>
+                  <div>
+                    <h2 className="overflow-wrap-anywhere font-display text-lg font-extrabold text-[#0B1D3A]">
                       <Link
                         href={`/jobs/${alert.jobId}`}
-                        className="text-base font-semibold text-slate-900 hover:text-sky-700 hover:underline"
+                        className="hover:text-[#1D4ED8] hover:underline"
                       >
                         {alert.customerName}
                       </Link>
-                      <p className="text-sm text-slate-600">
+                    </h2>
+                    <p className="mt-0.5 flex items-start gap-1.5 text-sm text-[#475569]">
+                      <MapPin
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <span className="overflow-wrap-anywhere">
                         {alert.siteAddress}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-600">
-                      <span>
-                        <span className="font-medium text-slate-500">
-                          Scheduled window:
-                        </span>{' '}
-                        {formatScheduledWindow(
-                          alert.scheduledStartAt,
-                          alert.estimatedDurationMinutes,
-                          businessTimezone,
-                        )}
                       </span>
-                      <span>
-                        <span className="font-medium text-slate-500">
-                          Technicians:
-                        </span>{' '}
-                        {alert.assignedTechnicians.length > 0
-                          ? alert.assignedTechnicians
-                              .map((tech) => tech.name)
-                              .join(', ')
-                          : 'Unassigned'}
-                      </span>
-                    </div>
+                    </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Link
-                      href={`/jobs/${alert.jobId}`}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      View Job
-                    </Link>
-                    <button
-                      type="button"
-                      disabled={dismissingJobId !== null}
-                      onClick={() => void handleDismiss(alert)}
-                      className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isDismissing ? 'Dismissing...' : 'Dismiss'}
-                    </button>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#475569]">
+                    <span className="inline-flex items-center gap-1.5 tabular-nums">
+                      <CalendarClock
+                        className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Window:{' '}
+                        <strong className="font-semibold text-[#0B1D3A]">
+                          {formatScheduledWindow(
+                            alert.scheduledStartAt,
+                            alert.estimatedDurationMinutes,
+                            businessTimezone,
+                          )}
+                        </strong>
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users
+                        className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Technicians:{' '}
+                        <strong className="overflow-wrap-anywhere font-semibold text-[#0B1D3A]">
+                          {alert.assignedTechnicians.length > 0
+                            ? alert.assignedTechnicians
+                                .map((t) => t.name)
+                                .join(', ')
+                            : 'Unassigned'}
+                        </strong>
+                      </span>
+                    </span>
                   </div>
-                </article>
-              );
-            })}
-          </div>
+                </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-            <div>
-              Active alerts: <span className="font-semibold">{total}</span>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Button asChild variant="outline" size="sm">
+                    <Link href={`/jobs/${alert.jobId}`}>View Job</Link>
+                  </Button>
+                  <Button
+                    variant="dangerOutline"
+                    size="sm"
+                    disabled={dismissingJobId !== null}
+                    onClick={() => void handleDismiss(alert)}
+                    className="h-9"
+                  >
+                    <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isDismissing ? 'Dismissing…' : 'Dismiss'}</span>
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
+
+          <div className="fsd-surface flex flex-col gap-2 bg-[#F5F8FD] px-4 py-3 text-xs text-[#475569] sm:flex-row sm:items-center sm:justify-between">
+            <div className="tabular-nums">
+              Active alerts:{' '}
+              <span className="font-semibold text-[#0B1D3A]">{total}</span>
               {totalPages > 0 ? (
                 <span className="ml-2">
                   (Page {page} of {totalPages})
@@ -339,22 +402,22 @@ export function LateAlertsClient({ businessTimezone }: LateAlertsClientProps) {
               ) : null}
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={page <= 1 || isLoading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
               >
                 Previous
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={totalPages === 0 || page >= totalPages || isLoading}
-                onClick={() => setPage((p) => p + 1)}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => setPage((prev) => prev + 1)}
               >
                 Next
-              </button>
+              </Button>
             </div>
           </div>
         </div>
